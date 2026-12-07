@@ -29,7 +29,7 @@ const ADMIN_DROPDOWN_ITEMS: {
   {
     id: 'unggah',
     label: 'Impor Excel / Sheets',
-    shortLabel: 'Impor Excel / Sheets',
+    shortLabel: 'Impor Data',
     desc: 'Impor file Excel atau tarik dari Google Sheets',
   },
   {
@@ -89,10 +89,10 @@ export default function TopHeader({
   ];
 
   const adalahAdmin = peran === 'ADMIN';
-  const navBaseItems: { id: HalamanAktif; label: string }[] = [
+  const navBaseItems: { id: HalamanAktif; label: string; shortLabel?: string }[] = [
     { id: 'beranda', label: 'Beranda' },
     { id: 'pantau', label: 'Pantau Berkas' },
-    { id: 'rekap', label: 'Rekap & Tunggakan' },
+    { id: 'rekap', label: 'Rekap & Tunggakan', shortLabel: 'Rekap' },
     { id: 'grafik', label: 'Grafik & Tren' },
   ];
   const activeDropdownItem = ADMIN_DROPDOWN_ITEMS.find((item) => item.id === halamanAktif);
@@ -128,12 +128,12 @@ export default function TopHeader({
 
   return (
     <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#0B1121]/90 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
-      <div className="max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-8 min-h-[68px] sm:min-h-[76px] py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-initial">
+      <div className="max-w-[1380px] mx-auto px-2.5 sm:px-6 xl:px-8 min-h-[68px] sm:min-h-[76px] py-2 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 xl:flex-initial xl:shrink-0">
           <button
             type="button"
             onClick={onOpenMobileSidebar}
-            className="lg:hidden w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent dark:border-slate-700/60 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0 transition-smooth"
+            className="xl:hidden w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent dark:border-slate-700/60 flex items-center justify-center text-slate-700 dark:text-slate-200 shrink-0 transition-smooth"
             aria-label="Buka Menu Navigasi"
           >
             <svg
@@ -151,14 +151,14 @@ export default function TopHeader({
             type="button"
             onClick={onKembaliKeUtama}
             title="Kembali ke Halaman Utama SIMON SPP"
-            className="flex items-center gap-2 sm:gap-3 text-left group min-w-0"
+            className="flex items-center gap-2 sm:gap-2.5 text-left group min-w-0 max-w-full xl:shrink-0"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-navy-950 dark:bg-[#16213B] dark:border dark:border-slate-700/70 flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
+            <div className="hidden min-[430px]:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-navy-950 dark:bg-[#16213B] dark:border dark:border-slate-700/70 items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
               <SimonLogoMark variant="dark-bg" className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div className="min-w-0 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <span className="block font-display font-extrabold text-[13.5px] sm:text-[15px] tracking-[0.06em] sm:tracking-[0.12em] text-slate-900 dark:text-white leading-tight whitespace-nowrap">
+            <div className="min-w-0 overflow-hidden sm:overflow-visible sm:shrink-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="block font-display font-extrabold text-[11px] min-[400px]:text-[12.5px] sm:text-[15px] tracking-[0.02em] min-[400px]:tracking-[0.04em] sm:tracking-[0.12em] text-slate-900 dark:text-white leading-tight truncate sm:whitespace-nowrap">
                   SIMON SPP
                 </span>
                 {adalahAdmin && (
@@ -185,7 +185,7 @@ export default function TopHeader({
         <nav
           id="landing-top-nav"
           aria-label="Navigasi Portal SIMON SPP"
-          className="hidden lg:flex items-center gap-1 p-1 rounded-2xl bg-[#F4F7FB] dark:bg-[#131B31] border border-slate-200/70 dark:border-slate-700/60"
+          className="hidden xl:flex items-center gap-0.5 2xl:gap-1 p-1 rounded-2xl bg-[#F4F7FB] dark:bg-[#131B31] border border-slate-200/70 dark:border-slate-700/60 min-w-0"
         >
           {navBaseItems.map((item) => {
             const aktif = halamanAktif === item.id;
@@ -197,11 +197,18 @@ export default function TopHeader({
                 onClick={() => onPindahHalaman(item.id)}
                 className={
                   aktif
-                    ? 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
-                    : 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
+                    ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
+                    : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
                 }
               >
-                {item.label}
+                {item.shortLabel ? (
+                  <>
+                    <span className="2xl:hidden">{item.shortLabel}</span>
+                    <span className="hidden 2xl:inline">{item.label}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
               </button>
             );
           })}
@@ -214,8 +221,8 @@ export default function TopHeader({
                 onClick={() => onPindahHalaman('kelola')}
                 className={
                   halamanAktif === 'kelola'
-                    ? 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
-                    : 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
+                    ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
+                    : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
                 }
               >
                 Kelola Berkas
@@ -235,8 +242,8 @@ export default function TopHeader({
                   }}
                   className={
                     activeDropdownItem || adminMenuOpen
-                      ? 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
-                      : 'px-2.5 xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
+                      ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
+                      : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
                   }
                 >
                   <span>{activeDropdownItem ? activeDropdownItem.shortLabel : 'Menu Admin'}</span>
@@ -302,7 +309,7 @@ export default function TopHeader({
           )}
         </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
           <div className="relative">
             <button
               type="button"
@@ -327,7 +334,7 @@ export default function TopHeader({
                   d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
                 />
               </svg>
-              <span className="hidden 2xl:inline">Catatan Data</span>
+              <span className={adalahAdmin ? 'hidden' : 'hidden 2xl:inline'}>Catatan Data</span>
               <span
                 id="anomali-badge-count"
                 className="px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10.5px] font-bold tabular-nums"
@@ -369,7 +376,7 @@ export default function TopHeader({
 
           <ThemeToggleButton size="sm" className="sm:w-[76px] sm:h-[32px]" />
 
-          <div id="top-role-action-area" className="flex items-center gap-1.5 sm:gap-2">
+          <div id="top-role-action-area" className="flex items-center gap-1 sm:gap-2">
             {adalahAdmin ? (
               <>
                 <button
@@ -377,7 +384,7 @@ export default function TopHeader({
                   onClick={onTambahBerkas}
                   aria-label="Tambah Berkas Baru"
                   title="Tambah Berkas Baru"
-                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-3 xl:px-4 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-3 2xl:px-3.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth"
                 >
                   <svg
                     className="w-4 h-4 sm:hidden shrink-0"
@@ -388,8 +395,8 @@ export default function TopHeader({
                   >
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
                   </svg>
-                  <span className="hidden sm:inline xl:hidden">+ Tambah</span>
-                  <span className="hidden xl:inline">+ Tambah Berkas</span>
+                  <span className="hidden sm:inline 2xl:hidden">+ Tambah</span>
+                  <span className="hidden 2xl:inline">+ Tambah Berkas</span>
                 </button>
                 <button
                   id="btn-top-logout-admin"
@@ -397,7 +404,7 @@ export default function TopHeader({
                   onClick={onKeluarSesi}
                   title="Keluar dari Dashboard Admin"
                   aria-label="Keluar Admin"
-                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-2.5 xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-2.5 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth"
                 >
                   <svg
                     className="w-3.5 h-3.5 shrink-0"
@@ -412,7 +419,7 @@ export default function TopHeader({
                       d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
                     />
                   </svg>
-                  <span className="hidden xl:inline">Keluar</span>
+                  <span className="hidden 2xl:inline">Keluar</span>
                 </button>
               </>
             ) : (

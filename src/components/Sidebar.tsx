@@ -44,14 +44,14 @@ export default function Sidebar({
         <div
           id="mobile-sidebar-backdrop"
           onClick={onCloseMobile}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 lg:hidden"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 xl:hidden"
         />
       )}
 
       <aside
         id="left-sidebar"
         className={`fixed top-0 left-0 h-screen w-[248px] shrink-0 bg-navy-950 text-white flex flex-col justify-between select-none z-40 transition-smooth ${
-          desktopFixed ? 'lg:sticky lg:translate-x-0' : 'lg:hidden'
+          desktopFixed ? 'xl:sticky xl:translate-x-0' : 'xl:hidden'
         } ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
         <div className="flex-1 min-h-0 overflow-y-auto pb-3">

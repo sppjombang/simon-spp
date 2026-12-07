@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { getDb } from '@/db';
+import { getDbAsync } from '@/db';
 import { berkas, berkasRiwayat, pengaturanAplikasi, riwayatSnapshots } from '@/db/schema';
 import { evaluasiSemuaBerkas, hitungStatistikData } from '@/lib/berkas-engine';
 import {
@@ -140,7 +140,7 @@ export async function loadServerState(options?: {
   }
 
   try {
-    const db = getDb();
+    const db = await getDbAsync();
     if (db) {
       if (existingCache && existingCache.source === 'postgresql' && includeSnapshots) {
         const snapRows = await db.select().from(riwayatSnapshots);
@@ -333,7 +333,7 @@ export async function saveServerState(
 ): Promise<'postgresql' | 'cloudflare-kv' | 'local-file'> {
   const prevCache = globalForCache.__simonServerStateCache;
   invalidateServerStateCache();
-  const db = getDb();
+  const db = await getDbAsync();
   if (db) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const ops: any[] = [];
@@ -464,7 +464,7 @@ export async function logBerkasAudit(entry: {
   keterangan?: string;
 }): Promise<void> {
   try {
-    const db = getDb();
+    const db = await getDbAsync();
     if (!db) return;
     await db.insert(berkasRiwayat).values({
       berkasId: entry.berkasId,
