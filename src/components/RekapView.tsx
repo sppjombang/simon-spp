@@ -252,9 +252,9 @@ export default function RekapView({
     },
     {
       kode: 'KASI_BELUM_SELESAI',
-      judul: '5. Siap Serah',
+      judul: '5. Siap Kirim',
       nilai: rekap.kasiBelumSelesai,
-      sub: 'Sudah disetujui Kasi, siap ke 307 / LOKET / PHP',
+      sub: 'Berkas di Pak Hari Purwanto, status SP BA, dan 307 yang siap dikirim',
       toneBg: 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200/80 dark:border-emerald-400/30 hover:border-emerald-400 dark:hover:border-emerald-400/60',
       toneVal: 'text-emerald-700 dark:text-emerald-300',
       toneDot: 'bg-emerald-500',

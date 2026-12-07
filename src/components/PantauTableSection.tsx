@@ -267,7 +267,7 @@ export default function PantauTableSection({
     VERIFIKASI_KORSUB: 'Verifikasi KORSUB (Tematik / Survei)',
     ANTRE_KORSUB: 'Antre Korsub',
     ANTRE_KASI: 'Pemeriksaan & Persetujuan Kasi',
-    KASI_BELUM_SELESAI: 'Siap Serah',
+    KASI_BELUM_SELESAI: 'Siap Kirim',
   };
   if (kondisiKhusus !== 'ALL') {
     bagianKet.push(namaKondisiMap[kondisiKhusus] || 'Kondisi Khusus');
@@ -810,7 +810,7 @@ export default function PantauTableSection({
                   <option value="PROSES_PG">2. Pemetaan (PG)</option>
                   <option value="VERIFIKASI_KORSUB">3. Verifikasi KORSUB (Tematik / Survei)</option>
                   <option value="ANTRE_KASI">4. Pemeriksaan &amp; Persetujuan Kasi</option>
-                  <option value="KASI_BELUM_SELESAI">5. Siap Serah (307 / LOKET / PHP)</option>
+                  <option value="KASI_BELUM_SELESAI">5. Siap Kirim (Pak Hari / SP BA / 307)</option>
                   <option value="DATA_JANGGAL">Tahun / Tanggal Janggal</option>
                   <option value="TIDAK_DI_UNGGAHAN">Tidak Ada di Unggahan Terakhir</option>
                   <option value="BERKAS_GANDA">Berkas Ganda</option>
