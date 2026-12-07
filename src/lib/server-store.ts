@@ -441,16 +441,32 @@ export async function saveServerState(
     return 'cloudflare-kv';
   }
 
-  await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmpFile = `${STATE_FILE}.tmp`;
-  await fs.writeFile(tmpFile, JSON.stringify(state), 'utf8');
-  await fs.rename(tmpFile, STATE_FILE);
-  globalForCache.__simonServerStateCache = {
-    ...state,
-    source: 'local-file',
-    snapshotsLoaded: true,
-  };
-  return 'local-file';
+  if (process.env.VERCEL === '1' || process.cwd().startsWith('/var/task')) {
+    throw new Error(
+      'Database PostgreSQL belum aktif di server (DATABASE_URL belum dikonfigurasi di Environment Variables Vercel) dan filesystem serverless bersifat read-only.'
+    );
+  }
+
+  try {
+    await fs.mkdir(DATA_DIR, { recursive: true });
+    const tmpFile = `${STATE_FILE}.tmp`;
+    await fs.writeFile(tmpFile, JSON.stringify(state), 'utf8');
+    await fs.rename(tmpFile, STATE_FILE);
+    globalForCache.__simonServerStateCache = {
+      ...state,
+      source: 'local-file',
+      snapshotsLoaded: true,
+    };
+    return 'local-file';
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'ENOENT' || code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
+      throw new Error(
+        'Database PostgreSQL belum aktif (DATABASE_URL belum diset) dan direktori penyimpanan lokal bersifat read-only.'
+      );
+    }
+    throw err;
+  }
 }
 
 export async function logBerkasAudit(entry: {
