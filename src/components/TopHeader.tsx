@@ -126,10 +126,15 @@ export default function TopHeader({
     };
   }, []);
 
+  const navBtnClass = (aktif: boolean) =>
+    aktif
+      ? 'px-2.5 py-1.5 rounded-lg 2xl:rounded-xl text-[11.5px] 2xl:text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
+      : 'px-2.5 py-1.5 rounded-lg 2xl:rounded-xl text-[11.5px] 2xl:text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap';
+
   return (
     <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#0B1121]/90 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
-      <div className="max-w-[1380px] mx-auto px-2.5 sm:px-6 xl:px-8 min-h-[68px] sm:min-h-[76px] py-2 sm:py-2.5 flex items-center justify-between gap-1.5 sm:gap-3">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 xl:flex-initial xl:shrink-0">
+      <div className="max-w-[1380px] mx-auto px-2.5 sm:px-5 xl:px-6 min-h-[64px] sm:min-h-[70px] py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 xl:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 xl:flex-initial xl:shrink-0">
           <button
             type="button"
             onClick={onOpenMobileSidebar}
@@ -153,12 +158,12 @@ export default function TopHeader({
             title="Kembali ke Halaman Utama SIMON SPP"
             className="flex items-center gap-2 sm:gap-2.5 text-left group min-w-0 max-w-full xl:shrink-0"
           >
-            <div className="hidden min-[430px]:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-navy-950 dark:bg-[#16213B] dark:border dark:border-slate-700/70 items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
-              <SimonLogoMark variant="dark-bg" className="w-4 h-4 sm:w-5 sm:h-5" />
+            <div className="hidden min-[430px]:flex w-8 h-8 xl:w-9 xl:h-9 rounded-xl bg-navy-950 dark:bg-[#16213B] dark:border dark:border-slate-700/70 items-center justify-center shadow-xs group-hover:scale-105 transition-transform shrink-0">
+              <SimonLogoMark variant="dark-bg" className="w-4 h-4 xl:w-5 xl:h-5" />
             </div>
             <div className="min-w-0 overflow-hidden sm:overflow-visible sm:shrink-0">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="block font-display font-extrabold text-[11px] min-[400px]:text-[12.5px] sm:text-[15px] tracking-[0.02em] min-[400px]:tracking-[0.04em] sm:tracking-[0.12em] text-slate-900 dark:text-white leading-tight truncate sm:whitespace-nowrap">
+                <span className="block font-display font-extrabold text-[11px] min-[400px]:text-[12.5px] sm:text-[14px] xl:text-[14.5px] 2xl:text-[15px] tracking-[0.02em] min-[400px]:tracking-[0.04em] sm:tracking-[0.08em] xl:tracking-[0.1em] text-slate-900 dark:text-white leading-tight truncate sm:whitespace-nowrap">
                   SIMON SPP
                 </span>
                 {adalahAdmin && (
@@ -175,7 +180,7 @@ export default function TopHeader({
                   </>
                 )}
               </div>
-              <span className="hidden sm:block text-[9.5px] font-bold uppercase tracking-[0.11em] text-[#D99100] dark:text-amber-400 mt-0.5 truncate">
+              <span className="hidden sm:block text-[9px] xl:text-[9.5px] font-bold uppercase tracking-[0.09em] xl:tracking-[0.11em] text-[#D99100] dark:text-amber-400 mt-0.5 truncate">
                 ATR/BPN Kab. Jombang
               </span>
             </div>
@@ -185,7 +190,7 @@ export default function TopHeader({
         <nav
           id="landing-top-nav"
           aria-label="Navigasi Portal SIMON SPP"
-          className="hidden xl:flex items-center gap-0.5 2xl:gap-1 p-1 rounded-2xl bg-[#F4F7FB] dark:bg-[#131B31] border border-slate-200/70 dark:border-slate-700/60 min-w-0"
+          className="hidden xl:flex items-center gap-0.5 2xl:gap-1 p-1 rounded-xl 2xl:rounded-2xl bg-[#F4F7FB] dark:bg-[#131B31] border border-slate-200/70 dark:border-slate-700/60 shrink-0"
         >
           {navBaseItems.map((item) => {
             const aktif = halamanAktif === item.id;
@@ -195,11 +200,7 @@ export default function TopHeader({
                 id={`top-nav-${item.id}`}
                 type="button"
                 onClick={() => onPindahHalaman(item.id)}
-                className={
-                  aktif
-                    ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
-                    : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
-                }
+                className={navBtnClass(aktif)}
               >
                 {item.shortLabel ? (
                   <>
@@ -219,11 +220,7 @@ export default function TopHeader({
                 id="top-nav-kelola"
                 type="button"
                 onClick={() => onPindahHalaman('kelola')}
-                className={
-                  halamanAktif === 'kelola'
-                    ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
-                    : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap'
-                }
+                className={navBtnClass(halamanAktif === 'kelola')}
               >
                 Kelola Berkas
               </button>
@@ -240,15 +237,13 @@ export default function TopHeader({
                     }
                     setAdminMenuOpen((prev) => !prev);
                   }}
-                  className={
-                    activeDropdownItem || adminMenuOpen
-                      ? 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
-                      : 'px-2.5 2xl:px-3 py-1.5 rounded-xl text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap inline-flex items-center gap-1.5'
-                  }
+                  className={`${navBtnClass(
+                    Boolean(activeDropdownItem || adminMenuOpen)
+                  )} inline-flex items-center gap-1`}
                 >
                   <span>{activeDropdownItem ? activeDropdownItem.shortLabel : 'Menu Admin'}</span>
                   <svg
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                    className={`w-3 h-3 transition-transform duration-200 ${
                       adminMenuOpen ? 'rotate-180' : ''
                     }`}
                     fill="none"
@@ -309,7 +304,7 @@ export default function TopHeader({
           )}
         </nav>
 
-        <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+        <div id="top-right-actions" className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
           <div className="relative">
             <button
               type="button"
@@ -319,7 +314,7 @@ export default function TopHeader({
               }}
               title="Ringkasan Kondisi Data Aktif"
               aria-label="Pemeriksaan Kondisi Data"
-              className="relative h-9 sm:h-10 px-2 sm:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 sm:gap-2 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-smooth border border-slate-200/70 dark:border-slate-700/60 whitespace-nowrap"
+              className="relative h-9 2xl:h-10 px-2 xl:px-2.5 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 sm:gap-1.5 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-smooth border border-slate-200/70 dark:border-slate-700/60 whitespace-nowrap"
             >
               <svg
                 className="w-4 h-4 text-amber-500 shrink-0"
@@ -374,9 +369,12 @@ export default function TopHeader({
             )}
           </div>
 
-          <ThemeToggleButton size="sm" className="sm:w-[76px] sm:h-[32px]" />
+          <ThemeToggleButton
+            size="sm"
+            className="sm:w-[62px] sm:h-[28px] 2xl:w-[74px] 2xl:h-[31px]"
+          />
 
-          <div id="top-role-action-area" className="flex items-center gap-1 sm:gap-2">
+          <div id="top-role-action-area" className="flex items-center gap-1 sm:gap-1.5 xl:gap-2">
             {adalahAdmin ? (
               <>
                 <button
@@ -384,7 +382,7 @@ export default function TopHeader({
                   onClick={onTambahBerkas}
                   aria-label="Tambah Berkas Baru"
                   title="Tambah Berkas Baru"
-                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-3 2xl:px-3.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-auto sm:h-9 2xl:h-10 sm:px-2.5 xl:px-3 2xl:px-3.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth"
                 >
                   <svg
                     className="w-4 h-4 sm:hidden shrink-0"
@@ -404,7 +402,7 @@ export default function TopHeader({
                   onClick={onKeluarSesi}
                   title="Keluar dari Dashboard Admin"
                   aria-label="Keluar Admin"
-                  className="w-9 h-9 justify-center sm:w-auto sm:h-10 sm:px-2.5 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-9 sm:px-0 2xl:w-auto 2xl:h-10 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth"
                 >
                   <svg
                     className="w-3.5 h-3.5 shrink-0"
@@ -427,7 +425,7 @@ export default function TopHeader({
                 id="btn-top-login-admin"
                 type="button"
                 onClick={onBukaLoginAdmin}
-                className="h-9 sm:h-10 px-2.5 sm:px-4 rounded-xl bg-navy-950 dark:bg-brand-blue hover:bg-slate-800 dark:hover:bg-brand-blueDark text-white text-[11.5px] sm:text-[12.5px] font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-smooth shadow-xs dark:shadow-blue-glow"
+                className="h-9 2xl:h-10 px-2.5 sm:px-3.5 rounded-xl bg-navy-950 dark:bg-brand-blue hover:bg-slate-800 dark:hover:bg-brand-blueDark text-white text-[11.5px] sm:text-[12.5px] font-semibold flex items-center gap-1.5 sm:gap-2 whitespace-nowrap transition-smooth shadow-xs dark:shadow-blue-glow"
               >
                 <svg
                   className="w-3.5 h-3.5 shrink-0"
