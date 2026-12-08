@@ -22,6 +22,7 @@ import type {
   BerkasRecord,
   GoogleSheetConfig,
   LaporanTemuanSync,
+  PratinjauImport,
   SimonConfig,
 } from '@/types/simon';
 
@@ -257,6 +258,35 @@ export function hitungJumlahTemuanBermasalah(laporan?: LaporanTemuanSync | null)
   );
 }
 
+function buildLaporanSyncFromPratinjau(
+  pratinjau: PratinjauImport,
+  meta: {
+    id: string;
+    waktuISO: string;
+    waktuTeks: string;
+    sumber: LaporanTemuanSync['sumber'];
+    fileLabel: string;
+    jumlahValid: number;
+    sudahDitinjau: boolean;
+  }
+): LaporanTemuanSync {
+  return {
+    id: meta.id,
+    waktuISO: meta.waktuISO,
+    waktuTeks: meta.waktuTeks,
+    sumber: meta.sumber,
+    namaFile: meta.fileLabel,
+    jumlahValid: meta.jumlahValid,
+    barisKosongDilewati: pratinjau.barisKosongDilewati,
+    barisErrorDilewati: pratinjau.barisErrorDilewati,
+    berkasHilangCount: pratinjau.berkasHilangCount,
+    daftarDuplikat: pratinjau.daftarDuplikat.slice(0, 200),
+    daftarAnomaliJanggal: pratinjau.daftarAnomaliJanggal.slice(0, 250),
+    namaBaruList: pratinjau.namaBaruList.slice(0, 100),
+    sudahDitinjau: meta.sudahDitinjau,
+  };
+}
+
 export interface AutoSyncResult {
   ok: boolean;
   skipped?: boolean;
@@ -422,6 +452,11 @@ async function runAutoSyncInternal(options?: {
   }
 
   const { pratinjau } = analisis;
+  const totalMasalah =
+    pratinjau.daftarDuplikat.length +
+    pratinjau.daftarAnomaliJanggal.length +
+    pratinjau.namaBaruList.length +
+    pratinjau.barisErrorDilewati;
   const contentHash = await computeSyncContentHash(pratinjau.hasilBerkasBaruOnly, state.config);
   const unchanged =
     Boolean(gsCfg.lastSyncedContentHash) &&
@@ -429,6 +464,19 @@ async function runAutoSyncInternal(options?: {
     state.daftarBerkas.length === pratinjau.hasilBerkasBaruOnly.length;
 
   if (unchanged) {
+    const existingLaporan = state.config.laporanSyncTerakhir;
+    const syncedLaporan =
+      existingLaporan ??
+      buildLaporanSyncFromPratinjau(pratinjau, {
+        id: state.config.versiUnggahanAktif || `sync-${Date.now()}`,
+        waktuISO: nowISO,
+        waktuTeks: waktuWib,
+        sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
+        fileLabel,
+        jumlahValid: state.daftarBerkas.length,
+        sudahDitinjau: totalMasalah === 0,
+      });
+
     const updatedGs: GoogleSheetConfig = {
       ...gsCfg,
       url: nextCleanedUrl,
@@ -441,6 +489,7 @@ async function runAutoSyncInternal(options?: {
     const nextConfig: SimonConfig = {
       ...state.config,
       googleSheet: updatedGs,
+      laporanSyncTerakhir: syncedLaporan,
     };
     await saveConfigOnly(nextConfig);
     return {
@@ -448,7 +497,7 @@ async function runAutoSyncInternal(options?: {
       changed: false,
       jumlahValid: state.daftarBerkas.length,
       message: 'Data Google Sheets sudah paling mutakhir (tidak ada perubahan).',
-      laporanSyncTerakhir: nextConfig.laporanSyncTerakhir ?? null,
+      laporanSyncTerakhir: syncedLaporan,
       shellMeta: buildShellMeta({ ...state, config: nextConfig }),
     };
   }
@@ -481,27 +530,15 @@ async function runAutoSyncInternal(options?: {
     ...state.riwayatUnggahan,
   ].slice(0, MAX_SNAPSHOTS);
 
-  const totalMasalah =
-    pratinjau.daftarDuplikat.length +
-    pratinjau.daftarAnomaliJanggal.length +
-    pratinjau.namaBaruList.length +
-    pratinjau.barisErrorDilewati;
-
-  const laporanSyncTerakhir: LaporanTemuanSync = {
+  const laporanSyncTerakhir = buildLaporanSyncFromPratinjau(pratinjau, {
     id: idBaru,
     waktuISO: nowISO,
     waktuTeks: waktuWib,
     sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
-    namaFile: fileLabel,
+    fileLabel,
     jumlahValid: evaluated.length,
-    barisKosongDilewati: pratinjau.barisKosongDilewati,
-    barisErrorDilewati: pratinjau.barisErrorDilewati,
-    berkasHilangCount: pratinjau.berkasHilangCount,
-    daftarDuplikat: pratinjau.daftarDuplikat.slice(0, 200),
-    daftarAnomaliJanggal: pratinjau.daftarAnomaliJanggal.slice(0, 250),
-    namaBaruList: pratinjau.namaBaruList.slice(0, 100),
     sudahDitinjau: totalMasalah === 0,
-  };
+  });
 
   const nextGsCfg: GoogleSheetConfig = {
     ...gsCfg,

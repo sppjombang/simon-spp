@@ -33,6 +33,7 @@ export default function AdminUnggahPage() {
     showToast,
     setShellMeta,
     openSyncReview,
+    notifySyncCompleted,
   } = useAppShell();
   const [daftarBerkas, setDaftarBerkas] = useState<BerkasRecord[]>(
     () => getCachedBerkasPayload('admin')?.daftarBerkas ?? []
@@ -243,9 +244,16 @@ export default function AdminUnggahPage() {
       initialGoogleSheet={googleSheetConfig}
       laporanSyncTerakhir={laporanSyncTerakhir}
       onGoogleSheetSaved={setGoogleSheetConfig}
-      onSyncApplied={(shellMeta) => {
+      onSyncApplied={(shellMeta, opts) => {
         invalidateClientDataCache();
-        if (shellMeta) setShellMeta(shellMeta);
+        if (opts?.fromManual) {
+          notifySyncCompleted(shellMeta, {
+            fromManual: true,
+            changed: opts.changed,
+          });
+        } else if (shellMeta) {
+          setShellMeta(shellMeta);
+        }
         setReloadTick((n) => n + 1);
       }}
       onBukaTinjauSync={openSyncReview}

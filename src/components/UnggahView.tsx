@@ -31,7 +31,10 @@ interface UnggahViewProps {
   initialGoogleSheet?: GoogleSheetConfig | null;
   laporanSyncTerakhir?: LaporanTemuanSync | null;
   onGoogleSheetSaved?: (cfg: GoogleSheetConfig | null) => void;
-  onSyncApplied?: (shellMeta?: ShellMeta) => void;
+  onSyncApplied?: (
+    shellMeta?: ShellMeta,
+    options?: { fromManual?: boolean; changed?: boolean }
+  ) => void;
   onBukaTinjauSync?: () => void;
   onKembaliPantau: () => void;
   onResetOpnameBawaan: () => void;
@@ -879,8 +882,20 @@ export default function UnggahView({
         onGoogleSheetSaved?.(nextSaved);
       }
       setGsSuccess(msg);
-      onToast(msg);
-      onSyncApplied?.(data.shellMeta);
+      const lap = data.shellMeta?.laporanSyncTerakhir;
+      const totalMasalah = lap
+        ? lap.daftarDuplikat.length +
+          lap.daftarAnomaliJanggal.length +
+          lap.namaBaruList.length +
+          lap.barisErrorDilewati
+        : 0;
+      if (totalMasalah === 0 || !data.shellMeta) {
+        onToast(msg);
+      }
+      onSyncApplied?.(data.shellMeta, {
+        fromManual: true,
+        changed: Boolean(data.changed),
+      });
     } catch (err) {
       const msg =
         err instanceof Error
@@ -1374,9 +1389,9 @@ export default function UnggahView({
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      Otomatis menarik jika ada perubahan di Google Sheets (saat dashboard Admin aktif
-                      atau via endpoint cron), lalu memberi notifikasi ringan jika ada berkas ganda
-                      atau tahun/tanggal janggal.
+                      Otomatis memeriksa Google Sheets sesuai interval yang dipilih (saat dashboard
+                      Admin aktif atau via endpoint cron), lalu memunculkan notifikasi pop-up jika
+                      ditemukan berkas ganda atau tahun/tanggal janggal.
                     </p>
                     {laporanSyncTerakhir &&
                       laporanSyncTerakhir.daftarDuplikat.length +

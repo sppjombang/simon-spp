@@ -12,6 +12,7 @@ import React, {
 import { usePathname, useRouter } from 'next/navigation';
 import LoginOverlay from '@/components/LoginOverlay';
 import Sidebar from '@/components/Sidebar';
+import SyncAnomalyPopup from '@/components/SyncAnomalyPopup';
 import SyncReviewModal from '@/components/SyncReviewModal';
 import TopHeader from '@/components/TopHeader';
 import { invalidateClientDataCache } from '@/lib/client-data-cache';
@@ -22,6 +23,16 @@ import type {
   RiwayatUnggahanItem,
   StatistikData,
 } from '@/types/simon';
+
+function hitungJumlahTemuanSync(laporan?: LaporanTemuanSync | null): number {
+  if (!laporan) return 0;
+  return (
+    laporan.daftarDuplikat.length +
+    laporan.daftarAnomaliJanggal.length +
+    laporan.namaBaruList.length +
+    laporan.barisErrorDilewati
+  );
+}
 
 const ROUTE_MAP: Record<HalamanAktif, string> = {
   beranda: '/',
@@ -85,6 +96,10 @@ interface AppShellContextValue {
   setShellMeta: (meta: ShellMeta) => void;
   openLoginModal: () => void;
   openSyncReview: () => void;
+  notifySyncCompleted: (
+    meta?: ShellMeta | null,
+    options?: { fromManual?: boolean; changed?: boolean; fallbackToast?: string }
+  ) => void;
   registerTambahBerkas: (fn: (() => void) | null) => void;
   navigateTo: (halaman: HalamanAktif, query?: string) => void;
 }
@@ -116,6 +131,9 @@ export default function AppShell({
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [anomaliOpen, setAnomaliOpen] = useState(false);
   const [syncReviewOpen, setSyncReviewOpen] = useState(false);
+  const [syncPopupOpen, setSyncPopupOpen] = useState(false);
+  const [syncPopupSeq, setSyncPopupSeq] = useState(0);
+  const [syncPopupCheckedAt, setSyncPopupCheckedAt] = useState<string | null>(null);
   const [markingReviewed, setMarkingReviewed] = useState(false);
   const autoSyncBusyRef = useRef(false);
   const googleSheetAutoSyncRef = useRef<GoogleSheetAutoSyncMeta | null>(null);
@@ -168,8 +186,41 @@ export default function AppShell({
 
   const openSyncReview = useCallback(() => {
     setAnomaliOpen(false);
+    setSyncPopupOpen(false);
     setSyncReviewOpen(true);
   }, []);
+
+  const closeSyncPopup = useCallback(() => {
+    setSyncPopupOpen(false);
+  }, []);
+
+  const notifySyncCompleted = useCallback(
+    (
+      nextMeta?: ShellMeta | null,
+      options?: { fromManual?: boolean; changed?: boolean; fallbackToast?: string }
+    ) => {
+      if (nextMeta) {
+        setShellMeta(nextMeta);
+      }
+      const laporan = nextMeta?.laporanSyncTerakhir ?? null;
+      const totalMasalah = hitungJumlahTemuanSync(laporan);
+      const harusTampilPopup =
+        totalMasalah > 0 &&
+        (Boolean(options?.fromManual) || Boolean(options?.changed) || !laporan?.sudahDitinjau);
+
+      if (harusTampilPopup) {
+        setSyncPopupCheckedAt(nextMeta?.googleSheetAutoSync?.terakhirTarik ?? null);
+        setSyncPopupSeq((s) => s + 1);
+        setSyncPopupOpen(true);
+        return;
+      }
+
+      if (options?.fallbackToast) {
+        showToast(options.fallbackToast);
+      }
+    },
+    [setShellMeta, showToast]
+  );
 
   const handleMarkSyncReviewed = useCallback(async () => {
     setMarkingReviewed(true);
@@ -186,6 +237,7 @@ export default function AppShell({
       } | null;
       if (res.ok && data?.ok && data.shellMeta) {
         setShellMeta(data.shellMeta);
+        setSyncPopupOpen(false);
         showToast('Temuan sinkronisasi ditandai sudah dicek.');
       } else {
         showToast('Gagal memperbarui status tinjauan.');
@@ -316,20 +368,31 @@ export default function AppShell({
         });
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
+          skipped?: boolean;
           changed?: boolean;
           message?: string;
           shellMeta?: ShellMeta;
         } | null;
         if (!active || !data) return;
-        if (data.shellMeta) {
-          setShellMeta(data.shellMeta);
+        if (data.skipped) {
+          if (data.shellMeta) {
+            setShellMeta(data.shellMeta);
+          }
+          return;
         }
-        if (res.ok && data.ok && data.changed) {
-          invalidateClientDataCache();
-          window.dispatchEvent(
-            new CustomEvent('simon:sheets-synced', { detail: data.shellMeta ?? null })
-          );
-          showToast(data.message || 'Data Google Sheets diperbarui otomatis.');
+        if (res.ok && data.ok) {
+          if (data.changed) {
+            invalidateClientDataCache();
+            window.dispatchEvent(
+              new CustomEvent('simon:sheets-synced', { detail: data.shellMeta ?? null })
+            );
+          }
+          notifySyncCompleted(data.shellMeta ?? null, {
+            changed: Boolean(data.changed),
+            fallbackToast: data.changed
+              ? data.message || 'Data Google Sheets diperbarui otomatis.'
+              : undefined,
+          });
         }
       } catch {
         // Jangan ganggu pengguna jika koneksi internet sementara terputus
@@ -365,7 +428,7 @@ export default function AppShell({
       clearTimeout(bootTimer);
       clearInterval(intervalTimer);
     };
-  }, [peran, setShellMeta, showToast]);
+  }, [peran, setShellMeta, notifySyncCompleted]);
 
   const ctxValue = useMemo<AppShellContextValue>(
     () => ({
@@ -376,6 +439,7 @@ export default function AppShell({
       setShellMeta,
       openLoginModal: () => setLoginModalOpen(true),
       openSyncReview,
+      notifySyncCompleted,
       registerTambahBerkas,
       navigateTo,
     }),
@@ -386,6 +450,7 @@ export default function AppShell({
       showToast,
       setShellMeta,
       openSyncReview,
+      notifySyncCompleted,
       registerTambahBerkas,
       navigateTo,
     ]
@@ -502,6 +567,28 @@ export default function AppShell({
           router.push('/admin/atur');
         }}
       />
+
+      {peran === 'ADMIN' && (
+        <SyncAnomalyPopup
+          open={syncPopupOpen}
+          triggerSeq={syncPopupSeq}
+          autoDismissMs={5000}
+          laporan={meta.laporanSyncTerakhir ?? null}
+          checkedAtText={syncPopupCheckedAt}
+          markingReviewed={markingReviewed}
+          onClose={closeSyncPopup}
+          onOpenFullReview={openSyncReview}
+          onMarkReviewed={handleMarkSyncReviewed}
+          onCariDiPantau={(query) => {
+            setSyncPopupOpen(false);
+            router.push(`/admin/pantau?q=${encodeURIComponent(query)}`);
+          }}
+          onFilterKondisiDiPantau={(kondisi) => {
+            setSyncPopupOpen(false);
+            router.push(`/admin/pantau?kondisi=${encodeURIComponent(kondisi)}`);
+          }}
+        />
+      )}
 
       <div
         id="toast-msg"
