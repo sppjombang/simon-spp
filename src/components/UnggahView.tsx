@@ -1365,6 +1365,7 @@ export default function UnggahView({
                           aria-label="Interval Tarik Otomatis"
                           className="py-1 px-2 rounded-lg bg-[#F7F9FC] dark:bg-[#162038] border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
                         >
+                          <option value={2}>Setiap 2 menit</option>
                           <option value={5}>Setiap 5 menit</option>
                           <option value={15}>Setiap 15 menit</option>
                           <option value={30}>Setiap 30 menit</option>

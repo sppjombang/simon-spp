@@ -358,7 +358,7 @@ export default function AppShell({
 
     const intervalTimer = setInterval(() => {
       void runBackgroundAutoSync(googleSheetAutoSyncRef.current);
-    }, 60_000);
+    }, 20_000);
 
     return () => {
       active = false;
