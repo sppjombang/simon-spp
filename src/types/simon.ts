@@ -210,6 +210,26 @@ export interface GoogleSheetConfig {
   autoPushKelola?: boolean;
   terakhirKirim?: string;
   statusSinkronTerakhir?: string;
+  autoSyncEnabled?: boolean;
+  autoSyncIntervalMinutes?: number;
+  lastAutoSyncAtISO?: string;
+  lastSyncedContentHash?: string;
+}
+
+export interface LaporanTemuanSync {
+  id: string;
+  waktuISO: string;
+  waktuTeks: string;
+  sumber: 'AUTO_SYNC' | 'MANUAL_SYNC' | 'IMPOR_EXCEL';
+  namaFile: string;
+  jumlahValid: number;
+  barisKosongDilewati: number;
+  barisErrorDilewati: number;
+  berkasHilangCount: number;
+  daftarDuplikat: DuplikatTemuan[];
+  daftarAnomaliJanggal: AnomaliJanggalTemuan[];
+  namaBaruList: [string, number][];
+  sudahDitinjau: boolean;
 }
 
 export interface SheetSyncStatusResult {
@@ -294,6 +314,7 @@ export interface SimonConfig {
   tabelNamaPetugas: AliasPetugas[];
   petugasDikenal: string[];
   versiUnggahanAktif: string;
+  laporanSyncTerakhir?: LaporanTemuanSync;
 }
 
 export interface PersistedAppState {

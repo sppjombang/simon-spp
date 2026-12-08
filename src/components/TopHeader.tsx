@@ -3,18 +3,26 @@
 import React, { useEffect, useRef, useState } from 'react';
 import SimonLogoMark from '@/components/SimonLogoMark';
 import ThemeToggleButton from '@/components/ThemeToggleButton';
-import type { HalamanAktif, Peran, StatistikData } from '@/types/simon';
+import type {
+  HalamanAktif,
+  LaporanTemuanSync,
+  Peran,
+  StatistikData,
+} from '@/types/simon';
 
 interface TopHeaderProps {
   peran: Peran;
   halamanAktif: HalamanAktif;
   stats: StatistikData;
   anomaliOpen: boolean;
+  laporanSync?: LaporanTemuanSync | null;
   onOpenMobileSidebar: () => void;
   onPindahHalaman: (halaman: HalamanAktif) => void;
   onKembaliKeUtama: () => void;
   onToggleAnomali: () => void;
   onSelectKondisiAnomali: (kode: string) => void;
+  onBukaTinjauSync?: () => void;
+  onTandaiSyncDitinjau?: () => void;
   onTambahBerkas: () => void;
   onBukaLoginAdmin: () => void;
   onKeluarSesi: () => void;
@@ -57,11 +65,14 @@ export default function TopHeader({
   halamanAktif,
   stats,
   anomaliOpen,
+  laporanSync = null,
   onOpenMobileSidebar,
   onPindahHalaman,
   onKembaliKeUtama,
   onToggleAnomali,
   onSelectKondisiAnomali,
+  onBukaTinjauSync,
+  onTandaiSyncDitinjau,
   onTambahBerkas,
   onBukaLoginAdmin,
   onKeluarSesi,
@@ -70,6 +81,14 @@ export default function TopHeader({
   const adminMenuRef = useRef<HTMLDivElement>(null);
 
   const totalAnomali = stats.ganda + stats.janggal + stats.tidakDiUnggahan;
+  const jumlahTemuanSync = laporanSync
+    ? laporanSync.daftarDuplikat.length +
+      laporanSync.daftarAnomaliJanggal.length +
+      laporanSync.namaBaruList.length +
+      laporanSync.barisErrorDilewati
+    : 0;
+  const adaNotifSyncBaru =
+    peran === 'ADMIN' && Boolean(laporanSync && !laporanSync.sudahDitinjau && jumlahTemuanSync > 0);
   const anomaliItems = [
     {
       kode: 'BERKAS_GANDA',
@@ -336,6 +355,12 @@ export default function TopHeader({
               >
                 {totalAnomali.toLocaleString('id-ID')}
               </span>
+              {adaNotifSyncBaru && (
+                <span
+                  aria-label="Ada temuan sinkronisasi perlu ditinjau"
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-[#0B1121]"
+                />
+              )}
             </button>
 
             {anomaliOpen && (
@@ -365,6 +390,49 @@ export default function TopHeader({
                     </button>
                   ))}
                 </div>
+                {adalahAdmin && laporanSync && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        Tinjau Sinkronisasi Terakhir
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          laporanSync.sudahDitinjau || jumlahTemuanSync === 0
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {jumlahTemuanSync === 0
+                          ? 'Bersih'
+                          : laporanSync.sudahDitinjau
+                          ? 'Sudah Dicek'
+                          : `${jumlahTemuanSync} Temuan`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {`${laporanSync.waktuTeks} • ${laporanSync.daftarDuplikat.length} ganda, ${laporanSync.daftarAnomaliJanggal.length} tahun/tgl janggal`}
+                    </p>
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onBukaTinjauSync?.()}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-blue hover:bg-brand-blueDark text-white text-[11px] font-semibold transition-smooth"
+                      >
+                        Tinjau Masalah Saja
+                      </button>
+                      {!laporanSync.sudahDitinjau && jumlahTemuanSync > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onTandaiSyncDitinjau?.()}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#F4F7FB] dark:bg-[#162038] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-smooth"
+                        >
+                          Sudah Cek
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

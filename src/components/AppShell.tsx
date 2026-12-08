@@ -12,10 +12,12 @@ import React, {
 import { usePathname, useRouter } from 'next/navigation';
 import LoginOverlay from '@/components/LoginOverlay';
 import Sidebar from '@/components/Sidebar';
+import SyncReviewModal from '@/components/SyncReviewModal';
 import TopHeader from '@/components/TopHeader';
 import { invalidateClientDataCache } from '@/lib/client-data-cache';
 import type {
   HalamanAktif,
+  LaporanTemuanSync,
   Peran,
   RiwayatUnggahanItem,
   StatistikData,
@@ -58,17 +60,31 @@ const EMPTY_STATS: StatistikData = {
   tidakDiUnggahan: 0,
 };
 
+export interface GoogleSheetAutoSyncMeta {
+  configured: boolean;
+  enabled: boolean;
+  intervalMinutes: number;
+  lastAutoSyncAtISO: string | null;
+  terakhirTarik: string | null;
+  statusSinkronTerakhir: string | null;
+}
+
 export interface ShellMeta {
   jumlahBerkas: number;
   stats: StatistikData;
   versiAktifObj?: Omit<RiwayatUnggahanItem, 'daftarBerkasSnapshot'>;
+  laporanSyncTerakhir?: LaporanTemuanSync | null;
+  googleSheetAutoSync?: GoogleSheetAutoSyncMeta | null;
 }
 
 interface AppShellContextValue {
   peran: Peran;
+  laporanSyncTerakhir: LaporanTemuanSync | null;
+  googleSheetAutoSync: GoogleSheetAutoSyncMeta | null;
   showToast: (msg: string) => void;
   setShellMeta: (meta: ShellMeta) => void;
   openLoginModal: () => void;
+  openSyncReview: () => void;
   registerTambahBerkas: (fn: (() => void) | null) => void;
   navigateTo: (halaman: HalamanAktif, query?: string) => void;
 }
@@ -99,6 +115,11 @@ export default function AppShell({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [anomaliOpen, setAnomaliOpen] = useState(false);
+  const [syncReviewOpen, setSyncReviewOpen] = useState(false);
+  const [markingReviewed, setMarkingReviewed] = useState(false);
+  const autoSyncBusyRef = useRef(false);
+  const googleSheetAutoSyncRef = useRef<GoogleSheetAutoSyncMeta | null>(null);
+  const metaWriteSeqRef = useRef(0);
   const [toastMsg, setToastMsg] = useState('');
   const [toastVisible, setToastVisible] = useState(false);
   const [meta, setMeta] = useState<ShellMeta>({
@@ -122,8 +143,59 @@ export default function AppShell({
   }, []);
 
   const setShellMeta = useCallback((nextMeta: ShellMeta) => {
-    setMeta(nextMeta);
+    if (
+      nextMeta.laporanSyncTerakhir !== undefined ||
+      nextMeta.googleSheetAutoSync !== undefined
+    ) {
+      metaWriteSeqRef.current += 1;
+    }
+    setMeta((prev) => ({
+      ...nextMeta,
+      laporanSyncTerakhir:
+        nextMeta.laporanSyncTerakhir !== undefined
+          ? nextMeta.laporanSyncTerakhir
+          : prev.laporanSyncTerakhir,
+      googleSheetAutoSync:
+        nextMeta.googleSheetAutoSync !== undefined
+          ? nextMeta.googleSheetAutoSync
+          : prev.googleSheetAutoSync,
+    }));
   }, []);
+
+  useEffect(() => {
+    googleSheetAutoSyncRef.current = meta.googleSheetAutoSync ?? null;
+  }, [meta.googleSheetAutoSync]);
+
+  const openSyncReview = useCallback(() => {
+    setAnomaliOpen(false);
+    setSyncReviewOpen(true);
+  }, []);
+
+  const handleMarkSyncReviewed = useCallback(async () => {
+    setMarkingReviewed(true);
+    metaWriteSeqRef.current += 1;
+    try {
+      const res = await fetch('/api/admin/unggah/sheets/sync', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sudahDitinjau: true }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        shellMeta?: ShellMeta;
+      } | null;
+      if (res.ok && data?.ok && data.shellMeta) {
+        setShellMeta(data.shellMeta);
+        showToast('Temuan sinkronisasi ditandai sudah dicek.');
+      } else {
+        showToast('Gagal memperbarui status tinjauan.');
+      }
+    } catch {
+      showToast('Gagal memperbarui status tinjauan.');
+    } finally {
+      setMarkingReviewed(false);
+    }
+  }, [setShellMeta, showToast]);
 
   const registerTambahBerkas = useCallback((fn: (() => void) | null) => {
     tambahBerkasHandlerRef.current = fn;
@@ -220,16 +292,103 @@ export default function AppShell({
     };
   }, []);
 
+  // Hydrate metadata sinkronisasi & jalankan auto-sync berkala khusus Admin (non-blocking)
+  useEffect(() => {
+    if (peran !== 'ADMIN') return;
+    let active = true;
+
+    const runBackgroundAutoSync = async (syncMeta?: GoogleSheetAutoSyncMeta | null) => {
+      if (!active || autoSyncBusyRef.current) return;
+      if (!syncMeta?.configured || !syncMeta.enabled) return;
+      const intervalMs = Math.max(1, syncMeta.intervalMinutes || 15) * 60_000;
+      const lastMs = syncMeta.lastAutoSyncAtISO ? Date.parse(syncMeta.lastAutoSyncAtISO) : 0;
+      if (lastMs && Number.isFinite(lastMs) && Date.now() - lastMs < intervalMs) {
+        return;
+      }
+
+      autoSyncBusyRef.current = true;
+      metaWriteSeqRef.current += 1;
+      try {
+        const res = await fetch('/api/admin/unggah/sheets/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force: false }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          changed?: boolean;
+          message?: string;
+          shellMeta?: ShellMeta;
+        } | null;
+        if (!active || !data) return;
+        if (data.shellMeta) {
+          setShellMeta(data.shellMeta);
+        }
+        if (res.ok && data.ok && data.changed) {
+          invalidateClientDataCache();
+          window.dispatchEvent(
+            new CustomEvent('simon:sheets-synced', { detail: data.shellMeta ?? null })
+          );
+          showToast(data.message || 'Data Google Sheets diperbarui otomatis.');
+        }
+      } catch {
+        // Jangan ganggu pengguna jika koneksi internet sementara terputus
+      } finally {
+        autoSyncBusyRef.current = false;
+      }
+    };
+
+    const bootTimer = setTimeout(async () => {
+      const seqBefore = metaWriteSeqRef.current;
+      try {
+        const res = await fetch('/api/admin/unggah/sheets/sync', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          shellMeta?: ShellMeta;
+        } | null;
+        if (active && data?.ok && data.shellMeta && metaWriteSeqRef.current === seqBefore) {
+          setShellMeta(data.shellMeta);
+          void runBackgroundAutoSync(data.shellMeta.googleSheetAutoSync ?? null);
+        }
+      } catch {
+        // abaikan jika gagal memuat status awal
+      }
+    }, 1200);
+
+    const intervalTimer = setInterval(() => {
+      void runBackgroundAutoSync(googleSheetAutoSyncRef.current);
+    }, 60_000);
+
+    return () => {
+      active = false;
+      clearTimeout(bootTimer);
+      clearInterval(intervalTimer);
+    };
+  }, [peran, setShellMeta, showToast]);
+
   const ctxValue = useMemo<AppShellContextValue>(
     () => ({
       peran,
+      laporanSyncTerakhir: meta.laporanSyncTerakhir ?? null,
+      googleSheetAutoSync: meta.googleSheetAutoSync ?? null,
       showToast,
       setShellMeta,
       openLoginModal: () => setLoginModalOpen(true),
+      openSyncReview,
       registerTambahBerkas,
       navigateTo,
     }),
-    [peran, showToast, setShellMeta, registerTambahBerkas, navigateTo]
+    [
+      peran,
+      meta.laporanSyncTerakhir,
+      meta.googleSheetAutoSync,
+      showToast,
+      setShellMeta,
+      openSyncReview,
+      registerTambahBerkas,
+      navigateTo,
+    ]
   );
 
   return (
@@ -278,6 +437,7 @@ export default function AppShell({
             halamanAktif={halamanAktif}
             stats={meta.stats}
             anomaliOpen={anomaliOpen}
+            laporanSync={meta.laporanSyncTerakhir ?? null}
             onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onPindahHalaman={(h) => navigateTo(h)}
             onKembaliKeUtama={() => navigateTo('beranda')}
@@ -287,6 +447,8 @@ export default function AppShell({
               const pantauBase = peran === 'ADMIN' ? '/admin/pantau' : '/pantau';
               router.push(`${pantauBase}?kondisi=${encodeURIComponent(kode)}`);
             }}
+            onBukaTinjauSync={openSyncReview}
+            onTandaiSyncDitinjau={handleMarkSyncReviewed}
             onTambahBerkas={() => {
               if (tambahBerkasHandlerRef.current) {
                 tambahBerkasHandlerRef.current();
@@ -319,6 +481,26 @@ export default function AppShell({
         open={loginModalOpen}
         onTutup={() => setLoginModalOpen(false)}
         onLoginBerhasil={handleLoginBerhasil}
+      />
+
+      <SyncReviewModal
+        open={syncReviewOpen}
+        laporan={meta.laporanSyncTerakhir ?? null}
+        markingReviewed={markingReviewed}
+        onClose={() => setSyncReviewOpen(false)}
+        onMarkReviewed={handleMarkSyncReviewed}
+        onCariDiPantau={(query) => {
+          setSyncReviewOpen(false);
+          router.push(`/admin/pantau?q=${encodeURIComponent(query)}`);
+        }}
+        onFilterKondisiDiPantau={(kondisi) => {
+          setSyncReviewOpen(false);
+          router.push(`/admin/pantau?kondisi=${encodeURIComponent(kondisi)}`);
+        }}
+        onBukaAturNama={() => {
+          setSyncReviewOpen(false);
+          router.push('/admin/atur');
+        }}
       />
 
       <div

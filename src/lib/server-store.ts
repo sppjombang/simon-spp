@@ -9,6 +9,7 @@ import {
   migrasiConfigPemetaan,
   migrasiGoogleSheetConfig,
   migrasiIzinKeterangan,
+  migrasiLaporanSync,
   migrasiTampilanKolomUser,
 } from '@/lib/storage';
 import type {
@@ -115,6 +116,10 @@ function normalizeConfig(rawCfg?: Partial<SimonConfig>): SimonConfig {
   const gs = migrasiGoogleSheetConfig(rawCfg.googleSheet);
   if (gs) {
     config.googleSheet = gs;
+  }
+  const laporanSync = migrasiLaporanSync(rawCfg.laporanSyncTerakhir);
+  if (laporanSync) {
+    config.laporanSyncTerakhir = laporanSync;
   }
   return config;
 }
@@ -469,6 +474,60 @@ export async function saveServerState(
   }
 }
 
+/**
+ * Menyimpan hanya `pengaturan_aplikasi` (`simon_config`) tanpa menghapus & menulis ulang tabel `berkas`.
+ */
+export async function saveConfigOnly(
+  config: SimonConfig
+): Promise<'postgresql' | 'cloudflare-kv' | 'local-file'> {
+  const prevCache = globalForCache.__simonServerStateCache;
+  const db = await getDbAsync();
+  if (db) {
+    await db
+      .insert(pengaturanAplikasi)
+      .values({
+        key: 'simon_config',
+        value: config,
+      })
+      .onConflictDoUpdate({
+        target: pengaturanAplikasi.key,
+        set: { value: config, updatedAt: new Date() },
+      });
+
+    if (prevCache) {
+      globalForCache.__simonServerStateCache = {
+        ...prevCache,
+        config,
+        source: 'postgresql',
+      };
+    }
+    return 'postgresql';
+  }
+
+  const kv = await getCloudflareKv();
+  if (kv) {
+    await kv.put(KV_KEY_CONFIG, JSON.stringify(config));
+    if (prevCache) {
+      globalForCache.__simonServerStateCache = {
+        ...prevCache,
+        config,
+        source: 'cloudflare-kv',
+      };
+    }
+    return 'cloudflare-kv';
+  }
+
+  const current = prevCache ?? (await loadServerState());
+  return saveServerState(
+    {
+      config,
+      daftarBerkas: current.daftarBerkas,
+      riwayatUnggahan: current.riwayatUnggahan,
+    },
+    { skipSnapshots: true }
+  );
+}
+
 export async function logBerkasAudit(entry: {
   berkasId: string;
   diubahOleh: string;
@@ -524,6 +583,7 @@ export function getVersiAktifMeta(
 }
 
 export function buildShellMeta(state: PersistedAppState) {
+  const gs = state.config.googleSheet;
   return {
     jumlahBerkas: state.daftarBerkas.length,
     stats: getCachedStats(state),
@@ -531,5 +591,16 @@ export function buildShellMeta(state: PersistedAppState) {
       state.riwayatUnggahan,
       state.config.versiUnggahanAktif
     ),
+    laporanSyncTerakhir: state.config.laporanSyncTerakhir ?? null,
+    googleSheetAutoSync: gs
+      ? {
+          configured: Boolean(gs.url || (gs.appsScriptUrl && gs.bridgeToken)),
+          enabled: Boolean(gs.autoSyncEnabled),
+          intervalMinutes: gs.autoSyncIntervalMinutes ?? 15,
+          lastAutoSyncAtISO: gs.lastAutoSyncAtISO ?? null,
+          terakhirTarik: gs.terakhirTarik ?? null,
+          statusSinkronTerakhir: gs.statusSinkronTerakhir ?? null,
+        }
+      : null,
   };
 }

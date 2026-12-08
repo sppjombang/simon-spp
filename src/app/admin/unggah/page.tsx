@@ -27,7 +27,13 @@ import type {
 
 export default function AdminUnggahPage() {
   const router = useRouter();
-  const { peran, showToast, setShellMeta } = useAppShell();
+  const {
+    peran,
+    laporanSyncTerakhir,
+    showToast,
+    setShellMeta,
+    openSyncReview,
+  } = useAppShell();
   const [daftarBerkas, setDaftarBerkas] = useState<BerkasRecord[]>(
     () => getCachedBerkasPayload('admin')?.daftarBerkas ?? []
   );
@@ -176,6 +182,14 @@ export default function AdminUnggahPage() {
         namaFile: info.namaFile,
         modeImpor,
         daftarBerkas: sumberData,
+        ringkasanTemuan: {
+          barisKosongDilewati: info.barisKosongDilewati,
+          barisErrorDilewati: info.barisErrorDilewati,
+          berkasHilangCount: info.berkasHilangCount,
+          daftarDuplikat: info.daftarDuplikat,
+          daftarAnomaliJanggal: info.daftarAnomaliJanggal,
+          namaBaruList: info.namaBaruList,
+        },
       }),
     });
     const data = (await res.json().catch(() => ({}))) as {
@@ -227,7 +241,14 @@ export default function AdminUnggahPage() {
       daftarBerkasLama={daftarBerkas}
       aturanCtx={aturanCtx}
       initialGoogleSheet={googleSheetConfig}
+      laporanSyncTerakhir={laporanSyncTerakhir}
       onGoogleSheetSaved={setGoogleSheetConfig}
+      onSyncApplied={(shellMeta) => {
+        invalidateClientDataCache();
+        if (shellMeta) setShellMeta(shellMeta);
+        setReloadTick((n) => n + 1);
+      }}
+      onBukaTinjauSync={openSyncReview}
       onKembaliPantau={() => router.push('/admin/pantau')}
       onResetOpnameBawaan={handleResetOpnameBawaan}
       onTerapkanUnggahan={handleTerapkanUnggahan}

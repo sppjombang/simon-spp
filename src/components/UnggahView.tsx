@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
+import type { ShellMeta } from '@/components/AppShell';
 import {
   analisisMatrixSheet,
   AturanPemetaanContext,
@@ -17,6 +18,7 @@ import type {
   BerkasRecord,
   GoogleSheetConfig,
   GoogleSheetSyncMode,
+  LaporanTemuanSync,
   ModeImpor,
   Peran,
   PratinjauImport,
@@ -27,7 +29,10 @@ interface UnggahViewProps {
   daftarBerkasLama: BerkasRecord[];
   aturanCtx: AturanPemetaanContext;
   initialGoogleSheet?: GoogleSheetConfig | null;
+  laporanSyncTerakhir?: LaporanTemuanSync | null;
   onGoogleSheetSaved?: (cfg: GoogleSheetConfig | null) => void;
+  onSyncApplied?: (shellMeta?: ShellMeta) => void;
+  onBukaTinjauSync?: () => void;
   onKembaliPantau: () => void;
   onResetOpnameBawaan: () => void;
   onTerapkanUnggahan: (pratinjau: PratinjauImport, modeImpor: ModeImpor) => void;
@@ -65,7 +70,10 @@ export default function UnggahView({
   daftarBerkasLama,
   aturanCtx,
   initialGoogleSheet = null,
+  laporanSyncTerakhir = null,
   onGoogleSheetSaved,
+  onSyncApplied,
+  onBukaTinjauSync,
   onKembaliPantau,
   onResetOpnameBawaan,
   onTerapkanUnggahan,
@@ -99,6 +107,12 @@ export default function UnggahView({
   const [autoPushKelola, setAutoPushKelola] = useState(
     initialGoogleSheet?.autoPushKelola !== false
   );
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(
+    Boolean(initialGoogleSheet?.autoSyncEnabled)
+  );
+  const [autoSyncIntervalMinutes, setAutoSyncIntervalMinutes] = useState(
+    initialGoogleSheet?.autoSyncIntervalMinutes ?? 15
+  );
   const [guideOpen, setGuideOpen] = useState(false);
   const [confirmPushAll, setConfirmPushAll] = useState(false);
   const [webhookOrigin, setWebhookOrigin] = useState('');
@@ -107,6 +121,7 @@ export default function UnggahView({
     initialGoogleSheet ?? null
   );
   const [gsLoading, setGsLoading] = useState(false);
+  const [gsSyncingNow, setGsSyncingNow] = useState(false);
   const [gsPushing, setGsPushing] = useState(false);
   const [gsTesting, setGsTesting] = useState(false);
   const [gsSaving, setGsSaving] = useState(false);
@@ -126,6 +141,8 @@ export default function UnggahView({
       setAppsScriptUrl(initialGoogleSheet?.appsScriptUrl ?? '');
       setBridgeToken(initialGoogleSheet?.bridgeToken ?? '');
       setAutoPushKelola(initialGoogleSheet?.autoPushKelola !== false);
+      setAutoSyncEnabled(Boolean(initialGoogleSheet?.autoSyncEnabled));
+      setAutoSyncIntervalMinutes(initialGoogleSheet?.autoSyncIntervalMinutes ?? 15);
       if (initialGoogleSheet?.mode === 'ONE_WAY_URL' && !initialGoogleSheet.appsScriptUrl) {
         setGsMode('ONE_WAY_URL');
       } else if (initialGoogleSheet?.mode === 'TWO_WAY_APPS_SCRIPT') {
@@ -144,7 +161,7 @@ export default function UnggahView({
     [bridgeToken, gsSheetName, webhookOrigin]
   );
 
-  const bridgeBusy = gsLoading || gsPushing || gsTesting || gsSaving;
+  const bridgeBusy = gsLoading || gsSyncingNow || gsPushing || gsTesting || gsSaving;
 
   const jalankanAnalisisMatrix = (
     matrix: unknown[][],
@@ -318,6 +335,8 @@ export default function UnggahView({
           url: gsUrl.trim(),
           namaSheet: gsSheetName.trim(),
           simpanLink: gsSimpanLink,
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
         }),
       });
 
@@ -344,8 +363,12 @@ export default function UnggahView({
 
       if (gsSimpanLink) {
         const nextCfg: GoogleSheetConfig = {
+          ...(gsSavedConfig || {}),
           url: cleanedUrl,
           namaSheet: preferred,
+          mode: 'ONE_WAY_URL',
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
           ...(syncedAt ? { terakhirTarik: syncedAt } : {}),
         };
         setGsSavedConfig(nextCfg);
@@ -379,14 +402,18 @@ export default function UnggahView({
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: 'ONE_WAY_URL',
           url: gsUrl.trim(),
           namaSheet: gsSheetName.trim(),
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         message?: string;
         googleSheet?: GoogleSheetConfig | null;
+        shellMeta?: ShellMeta;
       };
       if (!res.ok || !data.ok) {
         const msg = data.message || 'Gagal menyimpan link Google Spreadsheets.';
@@ -399,7 +426,12 @@ export default function UnggahView({
       if (saved?.url) setGsUrl(saved.url);
       gsEditedRef.current = false;
       onGoogleSheetSaved?.(saved);
-      onToast('Link Google Spreadsheets berhasil disimpan.');
+      if (data.shellMeta) onSyncApplied?.(data.shellMeta);
+      onToast(
+        saved?.autoSyncEnabled
+          ? `Link & auto-sync (setiap ${saved.autoSyncIntervalMinutes ?? 15} menit) disimpan.`
+          : 'Link Google Spreadsheets berhasil disimpan.'
+      );
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal menyimpan link Google Spreadsheets.';
@@ -422,6 +454,7 @@ export default function UnggahView({
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         message?: string;
+        shellMeta?: ShellMeta;
       };
       if (!res.ok || !data.ok) {
         const msg = data.message || 'Gagal menghapus link Google Spreadsheets.';
@@ -431,11 +464,14 @@ export default function UnggahView({
       }
       setGsUrl('');
       setGsSheetName('');
+      setAutoSyncEnabled(false);
+      setAutoSyncIntervalMinutes(15);
       setGsSavedConfig(null);
       setGsError(null);
       setGsSuccess(null);
       gsEditedRef.current = false;
       onGoogleSheetSaved?.(null);
+      if (data.shellMeta) onSyncApplied?.(data.shellMeta);
       onToast('Koneksi link Google Spreadsheets dihapus.');
     } catch (err) {
       const msg =
@@ -527,12 +563,15 @@ export default function UnggahView({
           bridgeToken: creds.token,
           namaSheet: gsSheetName.trim(),
           autoPushKelola,
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         message?: string;
         googleSheet?: GoogleSheetConfig | null;
+        shellMeta?: ShellMeta;
       };
       if (!res.ok || !data.ok) {
         const msg = data.message || 'Gagal menyimpan pengaturan koneksi 2 arah.';
@@ -546,6 +585,7 @@ export default function UnggahView({
       if (saved?.bridgeToken) setBridgeToken(saved.bridgeToken);
       gsEditedRef.current = false;
       onGoogleSheetSaved?.(saved);
+      if (data.shellMeta) onSyncApplied?.(data.shellMeta);
       setGsSuccess('Pengaturan koneksi 2 arah Google Spreadsheets berhasil disimpan.');
       onToast('Pengaturan koneksi 2 arah berhasil disimpan.');
     } catch (err) {
@@ -583,6 +623,8 @@ export default function UnggahView({
           bridgeToken: creds.token,
           namaSheet: targetSheet,
           autoPushKelola,
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
           simpanLink: true,
         }),
       });
@@ -649,6 +691,8 @@ export default function UnggahView({
           bridgeToken: creds.token,
           namaSheet: gsSheetName.trim(),
           autoPushKelola,
+          autoSyncEnabled,
+          autoSyncIntervalMinutes,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -706,6 +750,7 @@ export default function UnggahView({
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         message?: string;
+        shellMeta?: ShellMeta;
       };
       if (!res.ok || !data.ok) {
         const msg = data.message || 'Gagal memutuskan koneksi Google Spreadsheets.';
@@ -718,10 +763,13 @@ export default function UnggahView({
       setAppsScriptUrl('');
       setBridgeToken('');
       setAutoPushKelola(true);
+      setAutoSyncEnabled(false);
+      setAutoSyncIntervalMinutes(15);
       setGsSavedConfig(null);
       setRemoteBridgePullActive(false);
       gsEditedRef.current = false;
       onGoogleSheetSaved?.(null);
+      if (data.shellMeta) onSyncApplied?.(data.shellMeta);
       onToast('Koneksi Google Spreadsheets diputuskan.');
     } catch (err) {
       const msg =
@@ -730,6 +778,118 @@ export default function UnggahView({
       onToast(msg);
     } finally {
       setGsSaving(false);
+    }
+  };
+
+  const handleSyncSheetsNow = async () => {
+    setGsError(null);
+    setGsSuccess(null);
+
+    if (gsMode === 'TWO_WAY_APPS_SCRIPT') {
+      const creds = validateTwoWayInputs();
+      if (!creds) return;
+    } else {
+      const parsed = parseGoogleSheetsUrl(gsUrl);
+      if (!parsed.ok) {
+        setGsError(parsed.message);
+        return;
+      }
+    }
+
+    setGsSyncingNow(true);
+    try {
+      if (gsEditedRef.current || !gsSavedConfig) {
+        const saveRes = await fetch('/api/admin/unggah/sheets', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            gsMode === 'TWO_WAY_APPS_SCRIPT'
+              ? {
+                  mode: 'TWO_WAY_APPS_SCRIPT',
+                  appsScriptUrl: appsScriptUrl.trim(),
+                  bridgeToken: bridgeToken.trim(),
+                  namaSheet: gsSheetName.trim(),
+                  autoPushKelola,
+                  autoSyncEnabled,
+                  autoSyncIntervalMinutes,
+                }
+              : {
+                  mode: 'ONE_WAY_URL',
+                  url: gsUrl.trim(),
+                  namaSheet: gsSheetName.trim(),
+                  autoSyncEnabled,
+                  autoSyncIntervalMinutes,
+                }
+          ),
+        });
+        const saveData = (await saveRes.json().catch(() => ({}))) as {
+          ok?: boolean;
+          message?: string;
+          googleSheet?: GoogleSheetConfig | null;
+        };
+        if (!saveRes.ok || !saveData.ok) {
+          const msg = saveData.message || 'Gagal menyimpan konfigurasi sebelum sinkronisasi.';
+          setGsError(msg);
+          onToast(msg);
+          return;
+        }
+        if (saveData.googleSheet) {
+          setGsSavedConfig(saveData.googleSheet);
+          onGoogleSheetSaved?.(saveData.googleSheet);
+        }
+        gsEditedRef.current = false;
+      }
+
+      const res = await fetch('/api/admin/unggah/sheets/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        changed?: boolean;
+        message?: string;
+        shellMeta?: ShellMeta;
+      };
+      if (!res.ok || !data.ok) {
+        const msg = data.message || 'Gagal menyinkronkan data dari Google Spreadsheets.';
+        setGsError(msg);
+        onToast(msg);
+        return;
+      }
+
+      const msg =
+        data.message ||
+        (data.changed
+          ? 'Data berhasil ditarik & diterapkan dari Google Sheets.'
+          : 'Data sudah mutakhir.');
+      const syncMeta = data.shellMeta?.googleSheetAutoSync;
+      if (syncMeta) {
+        const nextSaved: GoogleSheetConfig = {
+          ...(gsSavedConfig || { url: gsUrl.trim(), namaSheet: gsSheetName.trim(), mode: gsMode }),
+          autoSyncEnabled: syncMeta.enabled,
+          autoSyncIntervalMinutes: syncMeta.intervalMinutes,
+          ...(syncMeta.terakhirTarik ? { terakhirTarik: syncMeta.terakhirTarik } : {}),
+          ...(syncMeta.lastAutoSyncAtISO ? { lastAutoSyncAtISO: syncMeta.lastAutoSyncAtISO } : {}),
+          ...(syncMeta.statusSinkronTerakhir
+            ? { statusSinkronTerakhir: syncMeta.statusSinkronTerakhir }
+            : {}),
+        };
+        setGsSavedConfig(nextSaved);
+        onGoogleSheetSaved?.(nextSaved);
+      }
+      setGsSuccess(msg);
+      onToast(msg);
+      onSyncApplied?.(data.shellMeta);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan saat menyinkronkan Google Spreadsheets.';
+      setGsError(msg);
+      onToast(msg);
+    } finally {
+      setGsSyncingNow(false);
     }
   };
 
@@ -1173,6 +1333,72 @@ export default function UnggahView({
                       {gsSuccess}
                     </div>
                   )}
+
+                  <div
+                    id="gsheets-autosync-box"
+                    className="p-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200/80 dark:border-slate-700/60 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                        <input
+                          id="chk-autosync-gsheets"
+                          type="checkbox"
+                          checked={autoSyncEnabled}
+                          onChange={(e) => {
+                            gsEditedRef.current = true;
+                            setAutoSyncEnabled(e.target.checked);
+                          }}
+                          disabled={bridgeBusy}
+                          className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
+                        />
+                        <span>Tarik otomatis berkala dari Google Sheets</span>
+                      </label>
+                      {autoSyncEnabled && (
+                        <select
+                          id="select-autosync-interval"
+                          value={autoSyncIntervalMinutes}
+                          onChange={(e) => {
+                            gsEditedRef.current = true;
+                            setAutoSyncIntervalMinutes(Number(e.target.value) || 15);
+                          }}
+                          disabled={bridgeBusy}
+                          aria-label="Interval Tarik Otomatis"
+                          className="py-1 px-2 rounded-lg bg-[#F7F9FC] dark:bg-[#162038] border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-emerald-500"
+                        >
+                          <option value={5}>Setiap 5 menit</option>
+                          <option value={15}>Setiap 15 menit</option>
+                          <option value={30}>Setiap 30 menit</option>
+                          <option value={60}>Setiap 60 menit</option>
+                        </select>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      Otomatis menarik jika ada perubahan di Google Sheets (saat dashboard Admin aktif
+                      atau via endpoint cron), lalu memberi notifikasi ringan jika ada berkas ganda
+                      atau tahun/tanggal janggal.
+                    </p>
+                    {laporanSyncTerakhir &&
+                      laporanSyncTerakhir.daftarDuplikat.length +
+                        laporanSyncTerakhir.daftarAnomaliJanggal.length +
+                        laporanSyncTerakhir.namaBaruList.length +
+                        laporanSyncTerakhir.barisErrorDilewati >
+                        0 && (
+                        <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                            {`${laporanSyncTerakhir.daftarDuplikat.length} berkas ganda • ${laporanSyncTerakhir.daftarAnomaliJanggal.length} tahun/tgl janggal`}
+                          </span>
+                          {onBukaTinjauSync && (
+                            <button
+                              type="button"
+                              onClick={onBukaTinjauSync}
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200 dark:border-amber-400/30 text-amber-800 dark:text-amber-200 font-bold transition-smooth"
+                            >
+                              Tinjau Masalah Saja
+                            </button>
+                          )}
+                        </div>
+                      )}
+                  </div>
                 </div>
 
                 {gsMode === 'TWO_WAY_APPS_SCRIPT' ? (
@@ -1209,6 +1435,16 @@ export default function UnggahView({
                         <span>
                           {gsLoading ? 'Menarik...' : 'Tarik & Pratinjau dari Sheets'}
                         </span>
+                      </button>
+
+                      <button
+                        id="btn-sync-now-bridge"
+                        type="button"
+                        onClick={handleSyncSheetsNow}
+                        disabled={bridgeBusy || !appsScriptUrl.trim() || !bridgeToken.trim()}
+                        className="px-3.5 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark disabled:opacity-55 text-white text-xs font-semibold transition-smooth cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {gsSyncingNow ? 'Menyinkronkan...' : 'Sinkronkan Langsung'}
                       </button>
 
                       {!confirmPushAll ? (
@@ -1377,6 +1613,16 @@ export default function UnggahView({
                             ? 'Menarik dari Google Sheets...'
                             : 'Tarik & Pratinjau dari Sheets'}
                         </span>
+                      </button>
+
+                      <button
+                        id="btn-sync-now-gsheets"
+                        type="button"
+                        onClick={handleSyncSheetsNow}
+                        disabled={bridgeBusy || !gsUrl.trim()}
+                        className="px-3.5 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark disabled:opacity-55 text-white text-xs font-semibold transition-smooth cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                      >
+                        {gsSyncingNow ? 'Menyinkronkan...' : 'Sinkronkan Langsung'}
                       </button>
 
                       <button

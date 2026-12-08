@@ -7,9 +7,12 @@ import {
 import { DEFAULT_PETUGAS_DIKENAL } from '@/data/opname-seed';
 import { hidrasiDataOpname } from '@/lib/opname-seed-loader';
 import type {
+  AnomaliJanggalTemuan,
+  DuplikatTemuan,
   GoogleSheetConfig,
   GoogleSheetSyncMode,
   IzinKeterangan,
+  LaporanTemuanSync,
   PemetaanStatus,
   PersistedAppState,
   RiwayatUnggahanItem,
@@ -104,17 +107,93 @@ export function migrasiGoogleSheetConfig(raw: unknown): GoogleSheetConfig | unde
     typeof r.statusSinkronTerakhir === 'string' && r.statusSinkronTerakhir.trim()
       ? r.statusSinkronTerakhir.trim().slice(0, 240)
       : undefined;
+  const autoSyncEnabled = typeof r.autoSyncEnabled === 'boolean' ? r.autoSyncEnabled : false;
+  const rawInterval = Number(r.autoSyncIntervalMinutes);
+  const autoSyncIntervalMinutes =
+    Number.isFinite(rawInterval) && rawInterval >= 1
+      ? Math.min(1440, Math.round(rawInterval))
+      : 15;
+  const lastAutoSyncAtISO =
+    typeof r.lastAutoSyncAtISO === 'string' && r.lastAutoSyncAtISO.trim()
+      ? r.lastAutoSyncAtISO.trim().slice(0, 64)
+      : undefined;
+  const lastSyncedContentHash =
+    typeof r.lastSyncedContentHash === 'string' && r.lastSyncedContentHash.trim()
+      ? r.lastSyncedContentHash.trim().slice(0, 128)
+      : undefined;
 
   return {
     url,
     namaSheet,
     mode,
     autoPushKelola,
+    autoSyncEnabled,
+    autoSyncIntervalMinutes,
     ...(terakhirTarik ? { terakhirTarik } : {}),
     ...(appsScriptUrl ? { appsScriptUrl } : {}),
     ...(bridgeToken ? { bridgeToken } : {}),
     ...(terakhirKirim ? { terakhirKirim } : {}),
     ...(statusSinkronTerakhir ? { statusSinkronTerakhir } : {}),
+    ...(lastAutoSyncAtISO ? { lastAutoSyncAtISO } : {}),
+    ...(lastSyncedContentHash ? { lastSyncedContentHash } : {}),
+  };
+}
+
+export function migrasiLaporanSync(raw: unknown): LaporanTemuanSync | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === 'string' ? r.id.trim().slice(0, 120) : '';
+  if (!id) return undefined;
+
+  const sumber =
+    r.sumber === 'AUTO_SYNC' || r.sumber === 'MANUAL_SYNC' || r.sumber === 'IMPOR_EXCEL'
+      ? r.sumber
+      : 'AUTO_SYNC';
+
+  const daftarDuplikat: DuplikatTemuan[] = Array.isArray(r.daftarDuplikat)
+    ? r.daftarDuplikat
+        .filter((d): d is DuplikatTemuan => Boolean(d && typeof d === 'object'))
+        .slice(0, 200)
+        .map((d) => ({
+          kunci: String(d.kunci || ''),
+          jumlah: Number(d.jumlah) || 0,
+          terpilihBaris: Number(d.terpilihBaris) || 0,
+          detail: String(d.detail || ''),
+        }))
+    : [];
+
+  const daftarAnomaliJanggal: AnomaliJanggalTemuan[] = Array.isArray(r.daftarAnomaliJanggal)
+    ? r.daftarAnomaliJanggal
+        .filter((a): a is AnomaliJanggalTemuan => Boolean(a && typeof a === 'object'))
+        .slice(0, 250)
+        .map((a) => ({
+          kunci: String(a.kunci || ''),
+          baris: Number(a.baris) || 0,
+          alasan: String(a.alasan || ''),
+        }))
+    : [];
+
+  const namaBaruList: [string, number][] = Array.isArray(r.namaBaruList)
+    ? r.namaBaruList
+        .filter((item): item is [string, number] => Array.isArray(item) && item.length >= 2)
+        .slice(0, 100)
+        .map(([nama, cnt]) => [String(nama || ''), Number(cnt) || 0])
+    : [];
+
+  return {
+    id,
+    waktuISO: typeof r.waktuISO === 'string' ? r.waktuISO : '',
+    waktuTeks: typeof r.waktuTeks === 'string' ? r.waktuTeks : '',
+    sumber,
+    namaFile: typeof r.namaFile === 'string' ? r.namaFile : '',
+    jumlahValid: Number(r.jumlahValid) || 0,
+    barisKosongDilewati: Number(r.barisKosongDilewati) || 0,
+    barisErrorDilewati: Number(r.barisErrorDilewati) || 0,
+    berkasHilangCount: Number(r.berkasHilangCount) || 0,
+    daftarDuplikat,
+    daftarAnomaliJanggal,
+    namaBaruList,
+    sudahDitinjau: Boolean(r.sudahDitinjau),
   };
 }
 

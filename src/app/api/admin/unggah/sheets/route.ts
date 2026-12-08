@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import {
+  fetchGoogleSheetXlsxBuffer,
+  GoogleSheetFetchError,
+} from '@/lib/google-sheets-auto-sync';
+import {
   formatWaktuWib,
   pingAppsScriptBridge,
   pullMatrixFromAppsScript,
@@ -10,49 +14,8 @@ import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
 } from '@/lib/google-sheets-url';
-import { loadServerState, saveServerState } from '@/lib/server-store';
+import { buildShellMeta, loadServerState, saveConfigOnly, saveServerState } from '@/lib/server-store';
 import type { GoogleSheetConfig } from '@/types/simon';
-
-const MAX_SHEET_BYTES = 15 * 1024 * 1024; // 15 MB
-const FETCH_TIMEOUT_MS = 25_000;
-
-function sanitizeDisplayName(raw: string): string {
-  return raw
-    .replace(/^['"]+|['"]+$/g, '')
-    .replace(/[\r\n\t]+/g, ' ')
-    .trim()
-    .slice(0, 120);
-}
-
-function extractFilenameFromDisposition(header: string | null, fallbackId: string): string {
-  let rawName = '';
-  if (header) {
-    const utf8Match = /filename\*\s*=\s*(?:UTF-8|utf-8)?'[^']*'([^;\r\n]+)/i.exec(header);
-    if (utf8Match?.[1]) {
-      const cleaned = utf8Match[1].replace(/^['"]+|['"]+$/g, '').trim();
-      try {
-        rawName = sanitizeDisplayName(decodeURIComponent(cleaned));
-      } catch {
-        rawName = sanitizeDisplayName(cleaned);
-      }
-    }
-    if (!rawName) {
-      const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/i.exec(header);
-      const plainMatch = /filename\s*=\s*([^;\r\n]+)/i.exec(header);
-      const candidate = quotedMatch?.[1] ?? plainMatch?.[1] ?? '';
-      rawName = sanitizeDisplayName(candidate);
-    }
-  }
-
-  if (!rawName) {
-    rawName = `Google Sheets (${fallbackId.slice(0, 8)}).xlsx`;
-  }
-
-  if (/^Google Sheets\s*[—-]/i.test(rawName)) {
-    return rawName;
-  }
-  return `Google Sheets — ${rawName}`;
-}
 
 export async function GET(request: Request) {
   const auth = await requireAdmin(request);
@@ -63,6 +26,7 @@ export async function GET(request: Request) {
     {
       ok: true,
       googleSheet: state.config.googleSheet ?? null,
+      laporanSyncTerakhir: state.config.laporanSyncTerakhir ?? null,
     },
     { headers: { 'Cache-Control': 'no-store' } }
   );
@@ -80,6 +44,8 @@ export async function PUT(request: Request) {
       appsScriptUrl?: string;
       bridgeToken?: string;
       autoPushKelola?: boolean;
+      autoSyncEnabled?: boolean;
+      autoSyncIntervalMinutes?: number;
       namaSheet?: string;
     } | null;
 
@@ -94,20 +60,22 @@ export async function PUT(request: Request) {
     const prevConfig = state.config.googleSheet;
     const namaSheet =
       typeof body.namaSheet === 'string' ? body.namaSheet.trim().slice(0, 120) : '';
+    const autoSyncEnabled =
+      typeof body.autoSyncEnabled === 'boolean'
+        ? body.autoSyncEnabled
+        : Boolean(prevConfig?.autoSyncEnabled);
+    const rawInterval = Number(body.autoSyncIntervalMinutes);
+    const autoSyncIntervalMinutes =
+      Number.isFinite(rawInterval) && rawInterval >= 1
+        ? Math.min(1440, Math.round(rawInterval))
+        : prevConfig?.autoSyncIntervalMinutes ?? 15;
 
-    if (body.clear === true) {
+      if (body.clear === true) {
       const nextConfig = { ...state.config };
       delete nextConfig.googleSheet;
-      await saveServerState(
-        {
-          config: nextConfig,
-          daftarBerkas: state.daftarBerkas,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
+      await saveConfigOnly(nextConfig);
       return NextResponse.json(
-        { ok: true, googleSheet: null },
+        { ok: true, googleSheet: null, shellMeta: buildShellMeta({ ...state, config: nextConfig }) },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }
@@ -125,16 +93,9 @@ export async function PUT(request: Request) {
       if (!rawScriptUrl) {
         const nextConfig = { ...state.config };
         delete nextConfig.googleSheet;
-        await saveServerState(
-          {
-            config: nextConfig,
-            daftarBerkas: state.daftarBerkas,
-            riwayatUnggahan: state.riwayatUnggahan,
-          },
-          { skipSnapshots: true }
-        );
+        await saveConfigOnly(nextConfig);
         return NextResponse.json(
-          { ok: true, googleSheet: null },
+          { ok: true, googleSheet: null, shellMeta: buildShellMeta({ ...state, config: nextConfig }) },
           { headers: { 'Cache-Control': 'no-store' } }
         );
       }
@@ -165,6 +126,14 @@ export async function PUT(request: Request) {
         appsScriptUrl: parsedScript.data.cleanedUrl,
         bridgeToken: rawToken,
         autoPushKelola: body.autoPushKelola !== false,
+        autoSyncEnabled,
+        autoSyncIntervalMinutes,
+        ...(prevConfig?.lastAutoSyncAtISO
+          ? { lastAutoSyncAtISO: prevConfig.lastAutoSyncAtISO }
+          : {}),
+        ...(prevConfig?.lastSyncedContentHash
+          ? { lastSyncedContentHash: prevConfig.lastSyncedContentHash }
+          : {}),
         ...(prevConfig?.appsScriptUrl === parsedScript.data.cleanedUrl &&
         prevConfig.terakhirTarik
           ? { terakhirTarik: prevConfig.terakhirTarik }
@@ -179,20 +148,18 @@ export async function PUT(request: Request) {
           : {}),
       };
 
-      await saveServerState(
-        {
-          config: {
-            ...state.config,
-            googleSheet: nextGoogleSheet,
-          },
-          daftarBerkas: state.daftarBerkas,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
+      const nextConfig = {
+        ...state.config,
+        googleSheet: nextGoogleSheet,
+      };
+      await saveConfigOnly(nextConfig);
 
       return NextResponse.json(
-        { ok: true, googleSheet: nextGoogleSheet },
+        {
+          ok: true,
+          googleSheet: nextGoogleSheet,
+          shellMeta: buildShellMeta({ ...state, config: nextConfig }),
+        },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }
@@ -201,16 +168,9 @@ export async function PUT(request: Request) {
     if (!url) {
       const nextConfig = { ...state.config };
       delete nextConfig.googleSheet;
-      await saveServerState(
-        {
-          config: nextConfig,
-          daftarBerkas: state.daftarBerkas,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
+      await saveConfigOnly(nextConfig);
       return NextResponse.json(
-        { ok: true, googleSheet: null },
+        { ok: true, googleSheet: null, shellMeta: buildShellMeta({ ...state, config: nextConfig }) },
         { headers: { 'Cache-Control': 'no-store' } }
       );
     }
@@ -229,25 +189,31 @@ export async function PUT(request: Request) {
       url: parsed.data.cleanedUrl,
       namaSheet,
       mode: 'ONE_WAY_URL',
+      autoSyncEnabled,
+      autoSyncIntervalMinutes,
+      ...(prevConfig?.lastAutoSyncAtISO
+        ? { lastAutoSyncAtISO: prevConfig.lastAutoSyncAtISO }
+        : {}),
+      ...(prevConfig?.url === parsed.data.cleanedUrl && prevConfig?.lastSyncedContentHash
+        ? { lastSyncedContentHash: prevConfig.lastSyncedContentHash }
+        : {}),
       ...(prevConfig?.url === parsed.data.cleanedUrl && prevConfig.terakhirTarik
         ? { terakhirTarik: prevConfig.terakhirTarik }
         : {}),
     };
 
-    await saveServerState(
-      {
-        config: {
-          ...state.config,
-          googleSheet: nextGoogleSheet,
-        },
-        daftarBerkas: state.daftarBerkas,
-        riwayatUnggahan: state.riwayatUnggahan,
-      },
-      { skipSnapshots: true }
-    );
+    const nextConfig = {
+      ...state.config,
+      googleSheet: nextGoogleSheet,
+    };
+    await saveConfigOnly(nextConfig);
 
     return NextResponse.json(
-      { ok: true, googleSheet: nextGoogleSheet },
+      {
+        ok: true,
+        googleSheet: nextGoogleSheet,
+        shellMeta: buildShellMeta({ ...state, config: nextConfig }),
+      },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
@@ -276,6 +242,8 @@ export async function POST(request: Request) {
       appsScriptUrl?: string;
       bridgeToken?: string;
       autoPushKelola?: boolean;
+      autoSyncEnabled?: boolean;
+      autoSyncIntervalMinutes?: number;
       namaSheet?: string;
       simpanLink?: boolean;
     } | null;
@@ -376,21 +344,29 @@ export async function POST(request: Request) {
               typeof body.autoPushKelola === 'boolean'
                 ? body.autoPushKelola
                 : prevCfg?.autoPushKelola !== false,
+            autoSyncEnabled:
+              typeof body.autoSyncEnabled === 'boolean'
+                ? body.autoSyncEnabled
+                : Boolean(prevCfg?.autoSyncEnabled),
+            autoSyncIntervalMinutes:
+              typeof body.autoSyncIntervalMinutes === 'number' &&
+              Number.isFinite(body.autoSyncIntervalMinutes)
+                ? Math.min(1440, Math.max(1, Math.round(body.autoSyncIntervalMinutes)))
+                : prevCfg?.autoSyncIntervalMinutes ?? 15,
+            ...(prevCfg?.lastAutoSyncAtISO
+              ? { lastAutoSyncAtISO: prevCfg.lastAutoSyncAtISO }
+              : {}),
+            ...(prevCfg?.lastSyncedContentHash
+              ? { lastSyncedContentHash: prevCfg.lastSyncedContentHash }
+              : {}),
             terakhirTarik: syncedAt,
             ...(prevCfg?.terakhirKirim ? { terakhirKirim: prevCfg.terakhirKirim } : {}),
             statusSinkronTerakhir: `Tarik pratinjau dari "${resPull.sheetName}" (${syncedAt})`,
           };
-          await saveServerState(
-            {
-              config: {
-                ...state.config,
-                googleSheet: savedCfg,
-              },
-              daftarBerkas: state.daftarBerkas,
-              riwayatUnggahan: state.riwayatUnggahan,
-            },
-            { skipSnapshots: true }
-          );
+          await saveConfigOnly({
+            ...state.config,
+            googleSheet: savedCfg,
+          });
         }
 
         return NextResponse.json(
@@ -474,148 +450,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const parsed = parseGoogleSheetsUrl(typeof body.url === 'string' ? body.url : '');
-    if (!parsed.ok) {
-      return NextResponse.json({ ok: false, message: parsed.message }, { status: 400 });
-    }
-
     const namaSheet = String(body.namaSheet || '').trim().slice(0, 120);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
-    let res: Response;
+    let fetched;
     try {
-      res = await fetch(parsed.data.exportUrl, {
-        method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: {
-          Accept:
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*',
-          'User-Agent': 'SIMON-SPP-Monitor/1.0',
-        },
-      });
+      fetched = await fetchGoogleSheetXlsxBuffer(typeof body.url === 'string' ? body.url : '');
     } catch (fetchErr) {
-      const isTimeout =
-        fetchErr instanceof Error &&
-        (fetchErr.name === 'AbortError' || /abort|timeout/i.test(fetchErr.message));
-      if (isTimeout) {
+      if (fetchErr instanceof GoogleSheetFetchError) {
         return NextResponse.json(
           {
             ok: false,
-            code: 'TIMEOUT',
-            message:
-              'Waktu tunggu pengambilan file dari Google Sheets habis. Coba beberapa saat lagi atau ekspor manual menjadi .xlsx.',
+            ...(fetchErr.code ? { code: fetchErr.code } : {}),
+            message: fetchErr.message,
           },
-          { status: 504 }
+          { status: fetchErr.status }
         );
       }
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'NETWORK_ERROR',
-          message:
-            'Tidak dapat terhubung ke server Google Spreadsheets. Periksa koneksi internet server lalu coba lagi.',
-        },
-        { status: 502 }
-      );
-    } finally {
-      clearTimeout(timer);
+      throw fetchErr;
     }
 
-    const finalUrl = res.url || '';
-    if (
-      finalUrl.includes('accounts.google.com') ||
-      finalUrl.includes('/ServiceLogin') ||
-      res.status === 401 ||
-      res.status === 403
-    ) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'PRIVATE_SHEET',
-          message:
-            'Google Spreadsheets masih bersifat privat (memerlukan login Google). Di Google Sheets klik "Bagikan (Share)" → ubah Akses umum menjadi "Siapa saja yang memiliki link" (Pengakses lihat saja / Viewer), lalu coba lagi.',
-        },
-        { status: 403 }
-      );
-    }
-
-    if (res.status === 404) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'NOT_FOUND',
-          message:
-            'File Google Spreadsheets tidak ditemukan. Pastikan link sudah benar dan file belum dihapus.',
-        },
-        { status: 404 }
-      );
-    }
-
-    if (!res.ok) {
-      return NextResponse.json(
-        {
-          ok: false,
-          message: `Gagal mengambil file dari Google Sheets (HTTP ${res.status}). Coba beberapa saat lagi.`,
-        },
-        { status: 502 }
-      );
-    }
-
-    const contentLengthHeader = res.headers.get('content-length');
-    if (contentLengthHeader) {
-      const declaredLen = Number(contentLengthHeader);
-      if (Number.isFinite(declaredLen) && declaredLen > MAX_SHEET_BYTES) {
-        return NextResponse.json(
-          {
-            ok: false,
-            code: 'TOO_LARGE',
-            message: 'Ukuran file Google Sheets melebihi batas 15 MB.',
-          },
-          { status: 413 }
-        );
-      }
-    }
-
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength === 0) {
-      return NextResponse.json(
-        { ok: false, message: 'File dari Google Sheets kosong.' },
-        { status: 400 }
-      );
-    }
-    if (buf.byteLength > MAX_SHEET_BYTES) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'TOO_LARGE',
-          message: 'Ukuran file Google Sheets melebihi batas 15 MB.',
-        },
-        { status: 413 }
-      );
-    }
-
-    const bytes = new Uint8Array(buf);
-    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    if (contentType.includes('text/html') || !isZip) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'NOT_XLSX',
-          message:
-            'Respons dari Google bukan file spreadsheet (.xlsx). Pastikan link mengarah ke Google Spreadsheets yang aksesnya sudah dibuka ("Siapa saja yang memiliki link — Pengakses lihat saja / Viewer").',
-        },
-        { status: 400 }
-      );
-    }
-
-    const displayFileName = extractFilenameFromDisposition(
-      res.headers.get('content-disposition'),
-      parsed.data.id
-    );
-    const terakhirTarik = formatWaktuWib(new Date());
+    const { buffer: buf, displayFileName, cleanedUrl, terakhirTarik } = fetched;
 
     if (body.simpanLink !== false) {
       const state = await loadServerState({ includeSnapshots: false });
@@ -626,22 +479,30 @@ export async function POST(request: Request) {
         ...(typeof prevCfg?.autoPushKelola === 'boolean'
           ? { autoPushKelola: prevCfg.autoPushKelola }
           : {}),
-        url: parsed.data.cleanedUrl,
+        url: cleanedUrl,
         namaSheet,
         mode: 'ONE_WAY_URL',
+        autoSyncEnabled:
+          typeof body.autoSyncEnabled === 'boolean'
+            ? body.autoSyncEnabled
+            : Boolean(prevCfg?.autoSyncEnabled),
+        autoSyncIntervalMinutes:
+          typeof body.autoSyncIntervalMinutes === 'number' &&
+          Number.isFinite(body.autoSyncIntervalMinutes)
+            ? Math.min(1440, Math.max(1, Math.round(body.autoSyncIntervalMinutes)))
+            : prevCfg?.autoSyncIntervalMinutes ?? 15,
+        ...(prevCfg?.lastAutoSyncAtISO
+          ? { lastAutoSyncAtISO: prevCfg.lastAutoSyncAtISO }
+          : {}),
+        ...(prevCfg?.url === cleanedUrl && prevCfg?.lastSyncedContentHash
+          ? { lastSyncedContentHash: prevCfg.lastSyncedContentHash }
+          : {}),
         terakhirTarik,
       };
-      await saveServerState(
-        {
-          config: {
-            ...state.config,
-            googleSheet: nextGoogleSheet,
-          },
-          daftarBerkas: state.daftarBerkas,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
+      await saveConfigOnly({
+        ...state.config,
+        googleSheet: nextGoogleSheet,
+      });
     }
 
     return new NextResponse(buf, {
@@ -653,7 +514,7 @@ export async function POST(request: Request) {
         'X-Sheet-File-Name': encodeURIComponent(displayFileName),
         'X-Sheet-Preferred-Name': encodeURIComponent(namaSheet),
         'X-Sheet-Synced-At': encodeURIComponent(terakhirTarik),
-        'X-Sheet-Cleaned-Url': encodeURIComponent(parsed.data.cleanedUrl),
+        'X-Sheet-Cleaned-Url': encodeURIComponent(cleanedUrl),
       },
     });
   } catch (err) {

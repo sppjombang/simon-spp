@@ -3,7 +3,13 @@ import { AKUN_PERAN, BULAN_ID, MAX_SNAPSHOTS } from '@/data/constants';
 import { requireAdmin } from '@/lib/auth';
 import { evaluasiSemuaBerkas, normalisasiNamaTeks } from '@/lib/berkas-engine';
 import { buildShellMeta, loadServerState, saveServerState } from '@/lib/server-store';
-import type { BerkasRecord, ModeImpor } from '@/types/simon';
+import type {
+  AnomaliJanggalTemuan,
+  BerkasRecord,
+  DuplikatTemuan,
+  LaporanTemuanSync,
+  ModeImpor,
+} from '@/types/simon';
 
 export async function POST(request: Request) {
   const auth = await requireAdmin(request);
@@ -14,6 +20,14 @@ export async function POST(request: Request) {
       namaFile?: string;
       modeImpor?: ModeImpor;
       daftarBerkas?: BerkasRecord[];
+      ringkasanTemuan?: {
+        barisKosongDilewati?: number;
+        barisErrorDilewati?: number;
+        berkasHilangCount?: number;
+        daftarDuplikat?: DuplikatTemuan[];
+        daftarAnomaliJanggal?: AnomaliJanggalTemuan[];
+        namaBaruList?: [string, number][];
+      };
     };
 
     if (!body || !Array.isArray(body.daftarBerkas) || body.daftarBerkas.length === 0) {
@@ -69,11 +83,37 @@ export async function POST(request: Request) {
       ...state.riwayatUnggahan,
     ].slice(0, MAX_SNAPSHOTS);
 
+    const temuan = body.ringkasanTemuan;
+    const laporanSyncTerakhir: LaporanTemuanSync | undefined = temuan
+      ? {
+          id: idBaru,
+          waktuISO: sekarang.toISOString(),
+          waktuTeks: waktu,
+          sumber: 'IMPOR_EXCEL',
+          namaFile,
+          jumlahValid: evaluated.length,
+          barisKosongDilewati: Number(temuan.barisKosongDilewati) || 0,
+          barisErrorDilewati: Number(temuan.barisErrorDilewati) || 0,
+          berkasHilangCount: Number(temuan.berkasHilangCount) || 0,
+          daftarDuplikat: Array.isArray(temuan.daftarDuplikat)
+            ? temuan.daftarDuplikat.slice(0, 200)
+            : [],
+          daftarAnomaliJanggal: Array.isArray(temuan.daftarAnomaliJanggal)
+            ? temuan.daftarAnomaliJanggal.slice(0, 250)
+            : [],
+          namaBaruList: Array.isArray(temuan.namaBaruList)
+            ? temuan.namaBaruList.slice(0, 100)
+            : [],
+          sudahDitinjau: true,
+        }
+      : state.config.laporanSyncTerakhir;
+
     const nextState = {
       config: {
         ...state.config,
         petugasDikenal: nextDikenal,
         versiUnggahanAktif: idBaru,
+        ...(laporanSyncTerakhir ? { laporanSyncTerakhir } : {}),
       },
       daftarBerkas: evaluated,
       riwayatUnggahan: nextRiwayat,
