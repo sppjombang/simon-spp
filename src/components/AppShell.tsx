@@ -16,6 +16,7 @@ import SyncAnomalyPopup from '@/components/SyncAnomalyPopup';
 import SyncReviewModal from '@/components/SyncReviewModal';
 import TopHeader from '@/components/TopHeader';
 import { invalidateClientDataCache } from '@/lib/client-data-cache';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type {
   HalamanAktif,
   LaporanTemuanSync,
@@ -25,13 +26,7 @@ import type {
 } from '@/types/simon';
 
 function hitungJumlahTemuanSync(laporan?: LaporanTemuanSync | null): number {
-  if (!laporan) return 0;
-  return (
-    laporan.daftarDuplikat.length +
-    laporan.daftarAnomaliJanggal.length +
-    laporan.namaBaruList.length +
-    laporan.barisErrorDilewati
-  );
+  return hitungRingkasanTemuanSync(laporan).total;
 }
 
 const ROUTE_MAP: Record<HalamanAktif, string> = {

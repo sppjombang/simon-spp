@@ -95,6 +95,15 @@ export async function POST(request: Request) {
           barisKosongDilewati: Number(temuan.barisKosongDilewati) || 0,
           barisErrorDilewati: Number(temuan.barisErrorDilewati) || 0,
           berkasHilangCount: Number(temuan.berkasHilangCount) || 0,
+          totalDuplikat: Array.isArray(temuan.daftarDuplikat)
+            ? temuan.daftarDuplikat.length
+            : 0,
+          totalAnomaliJanggal: Array.isArray(temuan.daftarAnomaliJanggal)
+            ? temuan.daftarAnomaliJanggal.length
+            : 0,
+          totalNamaBaru: Array.isArray(temuan.namaBaruList)
+            ? temuan.namaBaruList.length
+            : 0,
           daftarDuplikat: Array.isArray(temuan.daftarDuplikat)
             ? temuan.daftarDuplikat.slice(0, 200)
             : [],

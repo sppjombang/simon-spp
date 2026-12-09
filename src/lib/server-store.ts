@@ -584,14 +584,43 @@ export function getVersiAktifMeta(
 
 export function buildShellMeta(state: PersistedAppState) {
   const gs = state.config.googleSheet;
+  const stats = getCachedStats(state);
+  const rawLaporan = state.config.laporanSyncTerakhir ?? null;
+  const laporanSyncTerakhir = rawLaporan
+    ? {
+        ...rawLaporan,
+        totalDuplikat:
+          typeof rawLaporan.totalDuplikat === 'number' && rawLaporan.totalDuplikat > rawLaporan.daftarDuplikat.length
+            ? rawLaporan.totalDuplikat
+            : rawLaporan.daftarDuplikat.length >= 200 && stats.ganda > rawLaporan.daftarDuplikat.length
+            ? stats.ganda
+            : Math.max(rawLaporan.daftarDuplikat.length, Number(rawLaporan.totalDuplikat) || 0),
+        totalAnomaliJanggal:
+          typeof rawLaporan.totalAnomaliJanggal === 'number' &&
+          rawLaporan.totalAnomaliJanggal > rawLaporan.daftarAnomaliJanggal.length
+            ? rawLaporan.totalAnomaliJanggal
+            : rawLaporan.daftarAnomaliJanggal.length >= 250 &&
+              stats.janggal > rawLaporan.daftarAnomaliJanggal.length
+            ? stats.janggal
+            : Math.max(
+                rawLaporan.daftarAnomaliJanggal.length,
+                Number(rawLaporan.totalAnomaliJanggal) || 0
+              ),
+        totalNamaBaru: Math.max(
+          rawLaporan.namaBaruList.length,
+          Number(rawLaporan.totalNamaBaru) || 0
+        ),
+      }
+    : null;
+
   return {
     jumlahBerkas: state.daftarBerkas.length,
-    stats: getCachedStats(state),
+    stats,
     versiAktifObj: getVersiAktifMeta(
       state.riwayatUnggahan,
       state.config.versiUnggahanAktif
     ),
-    laporanSyncTerakhir: state.config.laporanSyncTerakhir ?? null,
+    laporanSyncTerakhir,
     googleSheetAutoSync: gs
       ? {
           configured: Boolean(gs.url || (gs.appsScriptUrl && gs.bridgeToken)),

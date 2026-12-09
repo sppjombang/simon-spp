@@ -14,6 +14,7 @@ import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
 } from '@/lib/google-sheets-url';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type {
   BerkasRecord,
   GoogleSheetConfig,
@@ -882,13 +883,9 @@ export default function UnggahView({
         onGoogleSheetSaved?.(nextSaved);
       }
       setGsSuccess(msg);
-      const lap = data.shellMeta?.laporanSyncTerakhir;
-      const totalMasalah = lap
-        ? lap.daftarDuplikat.length +
-          lap.daftarAnomaliJanggal.length +
-          lap.namaBaruList.length +
-          lap.barisErrorDilewati
-        : 0;
+      const totalMasalah = hitungRingkasanTemuanSync(
+        data.shellMeta?.laporanSyncTerakhir
+      ).total;
       if (totalMasalah === 0 || !data.shellMeta) {
         onToast(msg);
       }
@@ -1393,15 +1390,17 @@ export default function UnggahView({
                       Admin aktif atau via endpoint cron), lalu memunculkan notifikasi pop-up jika
                       ditemukan berkas ganda atau tahun/tanggal janggal.
                     </p>
-                    {laporanSyncTerakhir &&
-                      laporanSyncTerakhir.daftarDuplikat.length +
-                        laporanSyncTerakhir.daftarAnomaliJanggal.length +
-                        laporanSyncTerakhir.namaBaruList.length +
-                        laporanSyncTerakhir.barisErrorDilewati >
-                        0 && (
+                    {(() => {
+                      const ringkasanSync = hitungRingkasanTemuanSync(laporanSyncTerakhir);
+                      if (!laporanSyncTerakhir || ringkasanSync.total === 0) return null;
+                      return (
                         <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="text-amber-700 dark:text-amber-300 font-semibold">
-                            {`${laporanSyncTerakhir.daftarDuplikat.length} berkas ganda • ${laporanSyncTerakhir.daftarAnomaliJanggal.length} tahun/tgl janggal`}
+                            {`${ringkasanSync.duplikat.toLocaleString(
+                              'id-ID'
+                            )} berkas ganda • ${ringkasanSync.janggal.toLocaleString(
+                              'id-ID'
+                            )} tahun/tgl janggal`}
                           </span>
                           {onBukaTinjauSync && (
                             <button
@@ -1413,7 +1412,8 @@ export default function UnggahView({
                             </button>
                           )}
                         </div>
-                      )}
+                      );
+                    })()}
                   </div>
                 </div>
 

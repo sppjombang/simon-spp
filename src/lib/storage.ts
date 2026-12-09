@@ -180,6 +180,22 @@ export function migrasiLaporanSync(raw: unknown): LaporanTemuanSync | undefined 
         .map(([nama, cnt]) => [String(nama || ''), Number(cnt) || 0])
     : [];
 
+  const rawDuplikatCount = Array.isArray(r.daftarDuplikat) ? r.daftarDuplikat.length : 0;
+  const rawJanggalCount = Array.isArray(r.daftarAnomaliJanggal) ? r.daftarAnomaliJanggal.length : 0;
+  const rawNamaBaruCount = Array.isArray(r.namaBaruList) ? r.namaBaruList.length : 0;
+  const parsedTotalDuplikat =
+    typeof r.totalDuplikat === 'number' && Number.isFinite(r.totalDuplikat)
+      ? Math.max(daftarDuplikat.length, Math.round(r.totalDuplikat))
+      : Math.max(daftarDuplikat.length, rawDuplikatCount);
+  const parsedTotalJanggal =
+    typeof r.totalAnomaliJanggal === 'number' && Number.isFinite(r.totalAnomaliJanggal)
+      ? Math.max(daftarAnomaliJanggal.length, Math.round(r.totalAnomaliJanggal))
+      : Math.max(daftarAnomaliJanggal.length, rawJanggalCount);
+  const parsedTotalNamaBaru =
+    typeof r.totalNamaBaru === 'number' && Number.isFinite(r.totalNamaBaru)
+      ? Math.max(namaBaruList.length, Math.round(r.totalNamaBaru))
+      : Math.max(namaBaruList.length, rawNamaBaruCount);
+
   return {
     id,
     waktuISO: typeof r.waktuISO === 'string' ? r.waktuISO : '',
@@ -190,6 +206,9 @@ export function migrasiLaporanSync(raw: unknown): LaporanTemuanSync | undefined 
     barisKosongDilewati: Number(r.barisKosongDilewati) || 0,
     barisErrorDilewati: Number(r.barisErrorDilewati) || 0,
     berkasHilangCount: Number(r.berkasHilangCount) || 0,
+    totalDuplikat: parsedTotalDuplikat,
+    totalAnomaliJanggal: parsedTotalJanggal,
+    totalNamaBaru: parsedTotalNamaBaru,
     daftarDuplikat,
     daftarAnomaliJanggal,
     namaBaruList,

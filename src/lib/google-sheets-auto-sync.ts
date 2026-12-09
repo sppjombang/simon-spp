@@ -18,6 +18,7 @@ import {
   saveConfigOnly,
   saveServerState,
 } from '@/lib/server-store';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type {
   BerkasRecord,
   GoogleSheetConfig,
@@ -249,13 +250,7 @@ async function computeSyncContentHash(
 }
 
 export function hitungJumlahTemuanBermasalah(laporan?: LaporanTemuanSync | null): number {
-  if (!laporan) return 0;
-  return (
-    laporan.daftarDuplikat.length +
-    laporan.daftarAnomaliJanggal.length +
-    laporan.namaBaruList.length +
-    laporan.barisErrorDilewati
-  );
+  return hitungRingkasanTemuanSync(laporan).total;
 }
 
 function buildLaporanSyncFromPratinjau(
@@ -280,6 +275,9 @@ function buildLaporanSyncFromPratinjau(
     barisKosongDilewati: pratinjau.barisKosongDilewati,
     barisErrorDilewati: pratinjau.barisErrorDilewati,
     berkasHilangCount: pratinjau.berkasHilangCount,
+    totalDuplikat: pratinjau.daftarDuplikat.length,
+    totalAnomaliJanggal: pratinjau.daftarAnomaliJanggal.length,
+    totalNamaBaru: pratinjau.namaBaruList.length,
     daftarDuplikat: pratinjau.daftarDuplikat.slice(0, 200),
     daftarAnomaliJanggal: pratinjau.daftarAnomaliJanggal.slice(0, 250),
     namaBaruList: pratinjau.namaBaruList.slice(0, 100),
@@ -465,17 +463,22 @@ async function runAutoSyncInternal(options?: {
 
   if (unchanged) {
     const existingLaporan = state.config.laporanSyncTerakhir;
-    const syncedLaporan =
-      existingLaporan ??
-      buildLaporanSyncFromPratinjau(pratinjau, {
-        id: state.config.versiUnggahanAktif || `sync-${Date.now()}`,
-        waktuISO: nowISO,
-        waktuTeks: waktuWib,
-        sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
-        fileLabel,
-        jumlahValid: state.daftarBerkas.length,
-        sudahDitinjau: totalMasalah === 0,
-      });
+    const syncedLaporan: LaporanTemuanSync = existingLaporan
+      ? {
+          ...existingLaporan,
+          totalDuplikat: pratinjau.daftarDuplikat.length,
+          totalAnomaliJanggal: pratinjau.daftarAnomaliJanggal.length,
+          totalNamaBaru: pratinjau.namaBaruList.length,
+        }
+      : buildLaporanSyncFromPratinjau(pratinjau, {
+          id: state.config.versiUnggahanAktif || `sync-${Date.now()}`,
+          waktuISO: nowISO,
+          waktuTeks: waktuWib,
+          sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
+          fileLabel,
+          jumlahValid: state.daftarBerkas.length,
+          sudahDitinjau: totalMasalah === 0,
+        });
 
     const updatedGs: GoogleSheetConfig = {
       ...gsCfg,
@@ -573,7 +576,7 @@ async function runAutoSyncInternal(options?: {
       totalMasalah > 0
         ? `Sinkronisasi berhasil (${evaluated.length.toLocaleString(
             'id-ID'
-          )} berkas). Ditemukan ${totalMasalah} catatan untuk ditinjau.`
+          )} berkas). Ditemukan ${totalMasalah.toLocaleString('id-ID')} catatan untuk ditinjau.`
         : `Sinkronisasi berhasil (${evaluated.length.toLocaleString('id-ID')} berkas, tanpa kendala).`,
     laporanSyncTerakhir,
     shellMeta: buildShellMeta(nextState),

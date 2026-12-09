@@ -226,6 +226,9 @@ export interface LaporanTemuanSync {
   barisKosongDilewati: number;
   barisErrorDilewati: number;
   berkasHilangCount: number;
+  totalDuplikat?: number;
+  totalAnomaliJanggal?: number;
+  totalNamaBaru?: number;
   daftarDuplikat: DuplikatTemuan[];
   daftarAnomaliJanggal: AnomaliJanggalTemuan[];
   namaBaruList: [string, number][];
