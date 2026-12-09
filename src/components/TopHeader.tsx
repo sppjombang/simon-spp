@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import SimonLogoMark from '@/components/SimonLogoMark';
 import ThemeToggleButton from '@/components/ThemeToggleButton';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type {
   HalamanAktif,
   LaporanTemuanSync,
@@ -81,12 +82,8 @@ export default function TopHeader({
   const adminMenuRef = useRef<HTMLDivElement>(null);
 
   const totalAnomali = stats.ganda + stats.janggal + stats.tidakDiUnggahan;
-  const jumlahTemuanSync = laporanSync
-    ? laporanSync.daftarDuplikat.length +
-      laporanSync.daftarAnomaliJanggal.length +
-      laporanSync.namaBaruList.length +
-      laporanSync.barisErrorDilewati
-    : 0;
+  const ringkasanSync = hitungRingkasanTemuanSync(laporanSync);
+  const jumlahTemuanSync = ringkasanSync.total;
   const adaNotifSyncBaru =
     peran === 'ADMIN' && Boolean(laporanSync && !laporanSync.sudahDitinjau && jumlahTemuanSync > 0);
   const anomaliItems = [
@@ -407,11 +404,13 @@ export default function TopHeader({
                           ? 'Bersih'
                           : laporanSync.sudahDitinjau
                           ? 'Sudah Dicek'
-                          : `${jumlahTemuanSync} Temuan`}
+                          : `${jumlahTemuanSync.toLocaleString('id-ID')} Temuan`}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      {`${laporanSync.waktuTeks} • ${laporanSync.daftarDuplikat.length} ganda, ${laporanSync.daftarAnomaliJanggal.length} tahun/tgl janggal`}
+                      {`${laporanSync.waktuTeks} • ${ringkasanSync.duplikat.toLocaleString(
+                        'id-ID'
+                      )} ganda, ${ringkasanSync.janggal.toLocaleString('id-ID')} tahun/tgl janggal`}
                     </p>
                     <div className="flex items-center gap-2 pt-0.5">
                       <button

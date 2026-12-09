@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type { LaporanTemuanSync } from '@/types/simon';
 
 interface SyncReviewModalProps {
@@ -76,11 +77,8 @@ export default function SyncReviewModal({
 
   if (!open || !laporan) return null;
 
-  const totalMasalah =
-    laporan.daftarDuplikat.length +
-    laporan.daftarAnomaliJanggal.length +
-    laporan.namaBaruList.length +
-    laporan.barisErrorDilewati;
+  const ringkasan = hitungRingkasanTemuanSync(laporan);
+  const totalMasalah = ringkasan.total;
 
   const sumberLabel =
     laporan.sumber === 'AUTO_SYNC'
@@ -168,7 +166,7 @@ export default function SyncReviewModal({
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    {`Berkas Ganda (${laporan.daftarDuplikat.length})`}
+                    {`Berkas Ganda (${ringkasan.duplikat.toLocaleString('id-ID')})`}
                   </button>
                   <button
                     type="button"
@@ -179,7 +177,7 @@ export default function SyncReviewModal({
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    {`Tahun / Tgl Janggal (${laporan.daftarAnomaliJanggal.length})`}
+                    {`Tahun / Tgl Janggal (${ringkasan.janggal.toLocaleString('id-ID')})`}
                   </button>
                   <button
                     type="button"
@@ -190,9 +188,9 @@ export default function SyncReviewModal({
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    {`Nama Baru & Baris (${
-                      laporan.namaBaruList.length + laporan.barisErrorDilewati
-                    })`}
+                    {`Nama Baru & Baris (${(
+                      ringkasan.namaBaru + ringkasan.barisError
+                    ).toLocaleString('id-ID')})`}
                   </button>
                 </div>
 
@@ -223,7 +221,16 @@ export default function SyncReviewModal({
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                    {ringkasan.duplikat > laporan.daftarDuplikat.length && (
+                      <div className="px-4 py-2 bg-blue-50/70 dark:bg-blue-500/10 border-b border-slate-200 dark:border-slate-700/70 text-[11px] text-slate-600 dark:text-slate-300">
+                        {`Menampilkan ${laporan.daftarDuplikat.length.toLocaleString(
+                          'id-ID'
+                        )} sampel pertama dari total ${ringkasan.duplikat.toLocaleString(
+                          'id-ID'
+                        )} berkas ganda. Klik "Lihat Semua di Pantau Berkas →" untuk daftar lengkap.`}
+                      </div>
+                    )}
+                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                     {duplikatFiltered.length === 0 ? (
                       <p className="p-5 text-center text-slate-500 dark:text-slate-400">
                         {laporan.daftarDuplikat.length === 0
@@ -282,7 +289,16 @@ export default function SyncReviewModal({
                       </button>
                     )}
                   </div>
-                  <div className="max-h-72 overflow-y-auto divide-y divide-amber-100/80 dark:divide-amber-500/20 text-xs">
+                    {ringkasan.janggal > laporan.daftarAnomaliJanggal.length && (
+                      <div className="px-4 py-2 bg-amber-50/80 dark:bg-amber-500/10 border-b border-amber-200/80 dark:border-amber-400/30 text-[11px] text-amber-800 dark:text-amber-300">
+                        {`Menampilkan ${laporan.daftarAnomaliJanggal.length.toLocaleString(
+                          'id-ID'
+                        )} sampel pertama dari total ${ringkasan.janggal.toLocaleString(
+                          'id-ID'
+                        )} berkas janggal. Klik "Saring Semua di Pantau Berkas →" untuk daftar lengkap.`}
+                      </div>
+                    )}
+                    <div className="max-h-72 overflow-y-auto divide-y divide-amber-100/80 dark:divide-amber-500/20 text-xs">
                     {janggalFiltered.length === 0 ? (
                       <p className="p-5 text-center text-slate-500 dark:text-slate-400">
                         {laporan.daftarAnomaliJanggal.length === 0
@@ -330,7 +346,7 @@ export default function SyncReviewModal({
                   <div className="p-4 rounded-2xl bg-[#F7F9FC] dark:bg-[#162038] border border-slate-200/80 dark:border-slate-700/60 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                        {`Nama Petugas Belum Dikenal (${laporan.namaBaruList.length})`}
+                        {`Nama Petugas Belum Dikenal (${ringkasan.namaBaru.toLocaleString('id-ID')})`}
                       </span>
                       <button
                         type="button"

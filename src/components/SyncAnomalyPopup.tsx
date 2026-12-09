@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type { LaporanTemuanSync } from '@/types/simon';
 
 interface SyncAnomalyPopupProps {
@@ -106,11 +107,12 @@ export default function SyncAnomalyPopup({
 
   if (!rendered || !laporan) return null;
 
-  const jmlDuplikat = laporan.daftarDuplikat.length;
-  const jmlJanggal = laporan.daftarAnomaliJanggal.length;
-  const jmlNamaBaru = laporan.namaBaruList.length;
-  const jmlBarisError = laporan.barisErrorDilewati;
-  const totalMasalah = jmlDuplikat + jmlJanggal + jmlNamaBaru + jmlBarisError;
+  const ringkasan = hitungRingkasanTemuanSync(laporan);
+  const jmlDuplikat = ringkasan.duplikat;
+  const jmlJanggal = ringkasan.janggal;
+  const jmlNamaBaru = ringkasan.namaBaru;
+  const jmlBarisError = ringkasan.barisError;
+  const totalMasalah = ringkasan.total;
   if (totalMasalah === 0) return null;
 
   const previewItems: PreviewItem[] = [
@@ -224,7 +226,7 @@ export default function SyncAnomalyPopup({
               onClick={() => onFilterKondisiDiPantau('BERKAS_GANDA')}
               className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-500/15 hover:bg-blue-100 dark:hover:bg-blue-500/25 border border-blue-200/80 dark:border-blue-400/30 text-brand-blue dark:text-sky-300 text-[10.5px] font-bold transition-smooth"
             >
-              {`${jmlDuplikat} Berkas Ganda`}
+              {`${jmlDuplikat.toLocaleString('id-ID')} Berkas Ganda`}
             </button>
           )}
           {jmlJanggal > 0 && (
@@ -233,17 +235,17 @@ export default function SyncAnomalyPopup({
               onClick={() => onFilterKondisiDiPantau('DATA_JANGGAL')}
               className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 border border-amber-200/80 dark:border-amber-400/30 text-amber-800 dark:text-amber-300 text-[10.5px] font-bold transition-smooth"
             >
-              {`${jmlJanggal} Tahun / Tgl Janggal`}
+              {`${jmlJanggal.toLocaleString('id-ID')} Tahun / Tgl Janggal`}
             </button>
           )}
           {jmlNamaBaru > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-500/15 border border-purple-200/80 dark:border-purple-400/30 text-purple-800 dark:text-purple-300 text-[10.5px] font-bold">
-              {`${jmlNamaBaru} Nama Petugas Baru`}
+              {`${jmlNamaBaru.toLocaleString('id-ID')} Nama Petugas Baru`}
             </span>
           )}
           {jmlBarisError > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-500/15 border border-rose-200/80 dark:border-rose-400/30 text-rose-700 dark:text-rose-300 text-[10.5px] font-bold">
-              {`${jmlBarisError} Baris Error`}
+              {`${jmlBarisError.toLocaleString('id-ID')} Baris Error`}
             </span>
           )}
         </div>
@@ -285,7 +287,7 @@ export default function SyncAnomalyPopup({
             ))}
             {sisaTemuan > 0 && (
               <div className="px-3 py-1.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
-                {`+${sisaTemuan} temuan lainnya — klik "Tinjau Detail" untuk melihat semua.`}
+                {`+${sisaTemuan.toLocaleString('id-ID')} temuan lainnya — klik "Tinjau Detail" untuk melihat semua.`}
               </div>
             )}
           </div>
