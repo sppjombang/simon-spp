@@ -34,7 +34,6 @@ interface KelolaViewProps {
   daftarBerkas: BerkasRecord[];
   tabelPemetaanStatus: PemetaanStatus[];
   googleSheetConfig?: GoogleSheetConfig | null;
-  pushingSheets?: boolean;
   kelolaTab: KelolaTab;
   kelolaKataKunci: string;
   kelolaStatus: string;
@@ -44,7 +43,6 @@ interface KelolaViewProps {
   kelolaHalaman: number;
   onKembaliPantau: () => void;
   onSimpanSnapshotManual: () => void;
-  onPushAllToSheets?: () => void;
   onBukaPengaturanSheets?: () => void;
   onEksporExcelKelola: (filtered: BerkasRecord[]) => void;
   onBukaModalForm: (idBerkas: string | null) => void;
@@ -203,7 +201,6 @@ export default function KelolaView({
   daftarBerkas,
   tabelPemetaanStatus,
   googleSheetConfig = null,
-  pushingSheets = false,
   kelolaTab,
   kelolaKataKunci,
   kelolaStatus,
@@ -213,7 +210,6 @@ export default function KelolaView({
   kelolaHalaman,
   onKembaliPantau,
   onSimpanSnapshotManual,
-  onPushAllToSheets,
   onBukaPengaturanSheets,
   onEksporExcelKelola,
   onBukaModalForm,
@@ -233,7 +229,6 @@ export default function KelolaView({
 }: KelolaViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [modeUrutKelola, setModeUrutKelola] = useState<UrutanBerkas>('DEFAULT');
-  const [confirmPushSheets, setConfirmPushSheets] = useState(false);
   const { pinnedIds, isPinned, togglePin, clearPins } = usePinDaftar('berkas');
 
   // Kumpulkan daftar Nama PU (berkas ukur) & Nama PG yang tercantum di berkas OPNAME
@@ -503,40 +498,6 @@ export default function KelolaView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {onPushAllToSheets &&
-                (!confirmPushSheets ? (
-                  <button
-                    id="btn-kelola-push-sheets"
-                    type="button"
-                    onClick={() => setConfirmPushSheets(true)}
-                    disabled={pushingSheets}
-                    className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-55 text-white text-xs font-semibold transition-smooth"
-                  >
-                    {pushingSheets ? 'Mengirim ke Sheets...' : 'Kirim Semua ke Sheets'}
-                  </button>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      id="btn-kelola-confirm-push-sheets"
-                      type="button"
-                      onClick={() => {
-                        setConfirmPushSheets(false);
-                        onPushAllToSheets();
-                      }}
-                      disabled={pushingSheets}
-                      className="h-9 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-smooth"
-                    >
-                      Yakin Kirim Semua?
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmPushSheets(false)}
-                      className="h-9 px-2.5 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 text-xs font-semibold text-slate-600 dark:text-slate-300"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                ))}
               {onBukaPengaturanSheets && (
                 <button
                   type="button"

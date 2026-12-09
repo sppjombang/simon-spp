@@ -8,13 +8,12 @@ import {
   formatWaktuWib,
   pingAppsScriptBridge,
   pullMatrixFromAppsScript,
-  pushAllBerkasToSheets,
 } from '@/lib/google-sheets-bridge';
 import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
 } from '@/lib/google-sheets-url';
-import { buildShellMeta, loadServerState, saveConfigOnly, saveServerState } from '@/lib/server-store';
+import { buildShellMeta, loadServerState, saveConfigOnly } from '@/lib/server-store';
 import type { GoogleSheetConfig } from '@/types/simon';
 
 export async function GET(request: Request) {
@@ -236,7 +235,7 @@ export async function POST(request: Request) {
 
   try {
     const body = (await request.json().catch(() => null)) as {
-      action?: 'ping' | 'pull' | 'push_all';
+      action?: 'ping' | 'pull';
       mode?: 'ONE_WAY_URL' | 'TWO_WAY_APPS_SCRIPT';
       url?: string;
       appsScriptUrl?: string;
@@ -258,7 +257,6 @@ export async function POST(request: Request) {
     if (
       body.action === 'ping' ||
       body.action === 'pull' ||
-      body.action === 'push_all' ||
       body.mode === 'TWO_WAY_APPS_SCRIPT'
     ) {
       const action = body.action || 'pull';
@@ -383,70 +381,12 @@ export async function POST(request: Request) {
         );
       }
 
-      const resPush = await pushAllBerkasToSheets(bridgeCreds, state.daftarBerkas);
-      const syncedAt = formatWaktuWib(new Date());
-
-      if (!resPush.ok) {
-        if (prevCfg && prevCfg.mode === 'TWO_WAY_APPS_SCRIPT') {
-          await saveServerState(
-            {
-              config: {
-                ...state.config,
-                googleSheet: {
-                  ...prevCfg,
-                  statusSinkronTerakhir: `Gagal kirim massal: ${resPush.message} (${syncedAt})`,
-                },
-              },
-              daftarBerkas: state.daftarBerkas,
-              riwayatUnggahan: state.riwayatUnggahan,
-            },
-            { skipSnapshots: true }
-          );
-        }
-        return NextResponse.json(
-          { ok: false, message: resPush.message },
-          { status: resPush.status || 502 }
-        );
-      }
-
-      const nextGoogleSheet: GoogleSheetConfig = {
-        url: prevCfg?.url || '',
-        namaSheet,
-        mode: 'TWO_WAY_APPS_SCRIPT',
-        appsScriptUrl: parsedScript.data.cleanedUrl,
-        bridgeToken: rawToken,
-        autoPushKelola:
-          typeof body.autoPushKelola === 'boolean'
-            ? body.autoPushKelola
-            : prevCfg?.autoPushKelola !== false,
-        ...(prevCfg?.terakhirTarik ? { terakhirTarik: prevCfg.terakhirTarik } : {}),
-        terakhirKirim: syncedAt,
-        statusSinkronTerakhir: `Terkirim: ${resPush.updated} diperbarui, ${resPush.inserted} ditambah (${syncedAt})`,
-      };
-
-      await saveServerState(
-        {
-          config: {
-            ...state.config,
-            googleSheet: nextGoogleSheet,
-          },
-          daftarBerkas: state.daftarBerkas,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
-
       return NextResponse.json(
         {
-          ok: true,
-          totalSent: resPush.totalSent,
-          updated: resPush.updated,
-          inserted: resPush.inserted,
-          skippedFormulas: resPush.skippedFormulas,
-          syncedAt,
-          googleSheet: nextGoogleSheet,
+          ok: false,
+          message: 'Aksi kirim massal ke Google Sheets sudah dinonaktifkan.',
         },
-        { headers: { 'Cache-Control': 'no-store' } }
+        { status: 400 }
       );
     }
 

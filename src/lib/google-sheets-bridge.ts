@@ -8,7 +8,6 @@ import type {
 
 const SINGLE_SYNC_TIMEOUT_MS = 12_000;
 const BULK_SYNC_TIMEOUT_MS = 28_000;
-const BULK_CHUNK_SIZE = 300;
 
 export interface BridgeBerkasPayload {
   id: string;
@@ -57,14 +56,6 @@ interface BridgeMutationResponse {
   message?: string;
   action?: 'inserted' | 'updated' | 'deleted' | 'noop';
   rowExcel?: number;
-  skippedFormulas?: number;
-}
-
-interface BridgeBulkChunkResponse {
-  ok: boolean;
-  message?: string;
-  updated?: number;
-  inserted?: number;
   skippedFormulas?: number;
 }
 
@@ -383,67 +374,5 @@ export async function syncDeleteBerkasFromSheets(
       res.data.action === 'deleted'
         ? 'Baris dihapus dari Google Sheets'
         : 'Baris tidak ditemukan di Google Sheets (tidak ada yang dihapus)',
-  };
-}
-
-export async function pushAllBerkasToSheets(
-  cfg: {
-    appsScriptUrl: string;
-    bridgeToken: string;
-    namaSheet?: string;
-  },
-  daftarBerkas: BerkasRecord[]
-): Promise<
-  | {
-      ok: true;
-      totalSent: number;
-      updated: number;
-      inserted: number;
-      skippedFormulas: number;
-    }
-  | { ok: false; message: string; status?: number }
-> {
-  if (daftarBerkas.length === 0) {
-    return { ok: true, totalSent: 0, updated: 0, inserted: 0, skippedFormulas: 0 };
-  }
-
-  const serialized = daftarBerkas.map(serializeBerkasForBridge);
-  const totalChunks = Math.ceil(serialized.length / BULK_CHUNK_SIZE);
-  let updated = 0;
-  let inserted = 0;
-  let skippedFormulas = 0;
-
-  for (let idx = 0; idx < totalChunks; idx++) {
-    const chunk = serialized.slice(idx * BULK_CHUNK_SIZE, (idx + 1) * BULK_CHUNK_SIZE);
-    const res = await callAppsScriptBridge<BridgeBulkChunkResponse>(
-      cfg.appsScriptUrl,
-      {
-        token: cfg.bridgeToken,
-        action: 'bulk_push',
-        sheetName: cfg.namaSheet || '',
-        chunkIndex: idx,
-        totalChunks,
-        records: chunk,
-      },
-      BULK_SYNC_TIMEOUT_MS
-    );
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status,
-        message: `Gagal pada batch ${idx + 1}/${totalChunks}: ${res.message}`,
-      };
-    }
-    updated += Number(res.data.updated || 0);
-    inserted += Number(res.data.inserted || 0);
-    skippedFormulas += Number(res.data.skippedFormulas || 0);
-  }
-
-  return {
-    ok: true,
-    totalSent: serialized.length,
-    updated,
-    inserted,
-    skippedFormulas,
   };
 }

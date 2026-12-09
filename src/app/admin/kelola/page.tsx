@@ -65,7 +65,6 @@ function KelolaContent() {
   );
   const [loading, setLoading] = useState(() => !getCachedBerkasPayload('admin'));
   const [googleSheetConfig, setGoogleSheetConfig] = useState<GoogleSheetConfig | null>(null);
-  const [pushingSheets, setPushingSheets] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorStatus, setErrorStatus] = useState<number | undefined>(undefined);
   const [reloadTick, setReloadTick] = useState(0);
@@ -583,44 +582,6 @@ function KelolaContent() {
     );
   };
 
-  const handlePushAllToSheets = async () => {
-    if (!googleSheetConfig?.appsScriptUrl) return;
-    setPushingSheets(true);
-    try {
-      const res = await fetch('/api/admin/unggah/sheets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'push_all',
-          mode: 'TWO_WAY_APPS_SCRIPT',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        updated?: number;
-        inserted?: number;
-        googleSheet?: GoogleSheetConfig | null;
-      };
-      if (!res.ok || !data.ok) {
-        showToast(data.message || 'Gagal mengirim pembaruan ke Google Sheets.');
-        return;
-      }
-      if (data.googleSheet) {
-        setGoogleSheetConfig(data.googleSheet);
-      }
-      showToast(
-        `Sinkronisasi SIMON → Sheets selesai (${Number(data.updated || 0).toLocaleString(
-          'id-ID'
-        )} diperbarui, ${Number(data.inserted || 0).toLocaleString('id-ID')} ditambah).`
-      );
-    } catch {
-      showToast('Gagal menghubungi Google Sheets saat sinkronisasi.');
-    } finally {
-      setPushingSheets(false);
-    }
-  };
-
   if (loading && daftarBerkas.length === 0) {
     return (
       <div className="bg-white dark:bg-[#10172A] dark:border dark:border-slate-700/60 rounded-[20px] p-8 shadow-card text-sm text-slate-500 dark:text-slate-400">
@@ -650,7 +611,6 @@ function KelolaContent() {
         daftarBerkas={daftarBerkas}
         tabelPemetaanStatus={tabelPemetaanStatus}
         googleSheetConfig={googleSheetConfig}
-        pushingSheets={pushingSheets}
         kelolaTab={kelolaTab}
         kelolaKataKunci={kelolaKataKunci}
         kelolaStatus={kelolaStatus}
@@ -660,7 +620,6 @@ function KelolaContent() {
         kelolaHalaman={kelolaHalaman}
         onKembaliPantau={() => router.push('/admin/pantau')}
         onSimpanSnapshotManual={handleSimpanSnapshotManual}
-        onPushAllToSheets={handlePushAllToSheets}
         onBukaPengaturanSheets={() => router.push('/admin/unggah')}
         onEksporExcelKelola={async (filtered) => {
           if (filtered.length === 0) {

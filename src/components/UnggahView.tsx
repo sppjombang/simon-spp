@@ -117,7 +117,6 @@ export default function UnggahView({
     initialGoogleSheet?.autoSyncIntervalMinutes ?? 15
   );
   const [guideOpen, setGuideOpen] = useState(false);
-  const [confirmPushAll, setConfirmPushAll] = useState(false);
   const [webhookOrigin, setWebhookOrigin] = useState('');
 
   const [gsSavedConfig, setGsSavedConfig] = useState<GoogleSheetConfig | null>(
@@ -125,7 +124,6 @@ export default function UnggahView({
   );
   const [gsLoading, setGsLoading] = useState(false);
   const [gsSyncingNow, setGsSyncingNow] = useState(false);
-  const [gsPushing, setGsPushing] = useState(false);
   const [gsTesting, setGsTesting] = useState(false);
   const [gsSaving, setGsSaving] = useState(false);
   const [gsError, setGsError] = useState<string | null>(null);
@@ -164,7 +162,7 @@ export default function UnggahView({
     [bridgeToken, gsSheetName, webhookOrigin]
   );
 
-  const bridgeBusy = gsLoading || gsSyncingNow || gsPushing || gsTesting || gsSaving;
+  const bridgeBusy = gsLoading || gsSyncingNow || gsTesting || gsSaving;
 
   const jalankanAnalisisMatrix = (
     matrix: unknown[][],
@@ -675,74 +673,9 @@ export default function UnggahView({
     }
   };
 
-  const handlePushAllBridge = async () => {
-    setGsError(null);
-    setGsSuccess(null);
-    setConfirmPushAll(false);
-    const creds = validateTwoWayInputs();
-    if (!creds) return;
-
-    setGsPushing(true);
-    try {
-      const res = await fetch('/api/admin/unggah/sheets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'push_all',
-          mode: 'TWO_WAY_APPS_SCRIPT',
-          appsScriptUrl: creds.url,
-          bridgeToken: creds.token,
-          namaSheet: gsSheetName.trim(),
-          autoPushKelola,
-          autoSyncEnabled,
-          autoSyncIntervalMinutes,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        totalSent?: number;
-        updated?: number;
-        inserted?: number;
-        skippedFormulas?: number;
-        googleSheet?: GoogleSheetConfig | null;
-      };
-      if (!res.ok || !data.ok) {
-        const msg = data.message || 'Gagal mengirim data ke Google Spreadsheets.';
-        setGsError(msg);
-        onToast(msg);
-        return;
-      }
-      if (data.googleSheet) {
-        setGsSavedConfig(data.googleSheet);
-        onGoogleSheetSaved?.(data.googleSheet);
-      }
-      gsEditedRef.current = false;
-      const formulaInfo =
-        Number(data.skippedFormulas || 0) > 0
-          ? `, ${data.skippedFormulas} sel rumus dipertahankan`
-          : '';
-      const msg = `Sinkronisasi SIMON → Sheets selesai (${Number(
-        data.updated || 0
-      ).toLocaleString('id-ID')} diperbarui, ${Number(data.inserted || 0).toLocaleString(
-        'id-ID'
-      )} ditambah${formulaInfo}).`;
-      setGsSuccess(msg);
-      onToast(msg);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Gagal mengirim data ke Google Spreadsheets.';
-      setGsError(msg);
-      onToast(msg);
-    } finally {
-      setGsPushing(false);
-    }
-  };
-
   const handleClearBridgeConfig = async () => {
     setGsError(null);
     setGsSuccess(null);
-    setConfirmPushAll(false);
     setGsSaving(true);
     try {
       const res = await fetch('/api/admin/unggah/sheets', {
@@ -1110,7 +1043,6 @@ export default function UnggahView({
                         setGsMode('ONE_WAY_URL');
                         setGsError(null);
                         setGsSuccess(null);
-                        setConfirmPushAll(false);
                       }}
                       className={
                         gsMode === 'ONE_WAY_URL'
@@ -1462,37 +1394,6 @@ export default function UnggahView({
                       >
                         {gsSyncingNow ? 'Menyinkronkan...' : 'Sinkronkan Langsung'}
                       </button>
-
-                      {!confirmPushAll ? (
-                        <button
-                          id="btn-push-all-bridge"
-                          type="button"
-                          onClick={() => setConfirmPushAll(true)}
-                          disabled={bridgeBusy || !appsScriptUrl.trim() || !bridgeToken.trim()}
-                          className="px-3.5 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark disabled:opacity-55 text-white text-xs font-semibold transition-smooth cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          {gsPushing ? 'Mengirim ke Sheets...' : 'Kirim Semua ke Sheets'}
-                        </button>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            id="btn-confirm-push-all-bridge"
-                            type="button"
-                            onClick={handlePushAllBridge}
-                            disabled={bridgeBusy}
-                            className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-smooth"
-                          >
-                            Yakin Kirim Semua?
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmPushAll(false)}
-                            className="px-2.5 py-2 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 text-xs font-semibold text-slate-600 dark:text-slate-300"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      )}
 
                       <button
                         id="btn-test-bridge"
