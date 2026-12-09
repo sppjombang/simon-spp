@@ -292,7 +292,7 @@ export function formatTanggalTeks(val: string | null | undefined): string {
   const mo = Number(m[2]) - 1;
   const d = Number(m[3]);
   if (mo < 0 || mo > 11) return String(val);
-  return `${String(d).padStart(2, '0')} ${BULAN_ID[mo]} ${y}`;
+  return `${String(d).padStart(2, '0')}/${String(mo + 1).padStart(2, '0')}/${y}`;
 }
 
 export function formatTanggalExport(val: string | null | undefined): string {
@@ -539,8 +539,8 @@ export function evaluasiBerkasDenganAturan(
       (item.kasiISO && !adalahTanggalISOValid(item.kasiISO))
   );
 
-  const noBerkasUkurClean = item.noBerkasUkur ? normalisasiNamaTeks(item.noBerkasUkur) : '';
-  const nonUkurClean = item.nonUkur ? normalisasiNamaTeks(item.nonUkur) : '';
+  const noBerkasUkurClean = item.noBerkasUkur ? bersihkanNilaiExcel(item.noBerkasUkur) : '';
+  const nonUkurClean = item.nonUkur ? bersihkanNilaiExcel(item.nonUkur) : '';
   const noBerkasUkurFinal = noBerkasUkurClean || (!nonUkurClean ? berkas : '');
 
   const updated: BerkasRecord = {
@@ -1775,13 +1775,13 @@ export function analisisMatrixSheet(
     const tahun = tahunRaw || '-';
     const kunci = `${noBerkas}/${tahun}`;
     const formatNomorKolom = (valRaw: string) => {
-      const norm = normalisasiNamaTeks(valRaw);
-      if (!norm) return '';
-      if (norm.includes('/')) return norm;
-      if (/^\d{4}$/.test(tahun) && norm === normalisasiNamaTeks(noBerkas)) {
+      const clean = bersihkanNilaiExcel(valRaw);
+      if (!clean) return '';
+      if (clean.includes('/')) return clean;
+      if (/^\d{4}$/.test(tahun) && normalisasiNamaTeks(clean) === normalisasiNamaTeks(noBerkas)) {
         return kunci;
       }
-      return norm;
+      return clean;
     };
 
     const penandaNonUkur = new Set(['YA', 'NON UKUR', 'NONUKUR', 'V', 'X', '1', 'TRUE']);
@@ -1855,11 +1855,11 @@ export function analisisMatrixSheet(
         nama: namaRaw || '(Tanpa Nama)',
         desa: colIdx.desa !== -1 ? bersihkanNilaiExcel(row[colIdx.desa]) : '',
         kecamatanAsli: kecAsli,
-        permohonan: permRaw ? normalisasiNamaTeks(permRaw) : '-',
-        namaPU: colIdx.namaPU !== -1 ? normalisasiNamaTeks(row[colIdx.namaPU]) : '',
+        permohonan: permRaw || '-',
+        namaPU: colIdx.namaPU !== -1 ? bersihkanNilaiExcel(row[colIdx.namaPU]) : '',
         tglSPKISO: tglSPK.iso || (tglSPK.janggal ? tglSPK.teks : ''),
         tglSetorPUISO: tglSetor.iso || (tglSetor.janggal ? tglSetor.teks : ''),
-        namaPG: colIdx.namaPG !== -1 ? normalisasiNamaTeks(row[colIdx.namaPG]) : '',
+        namaPG: colIdx.namaPG !== -1 ? bersihkanNilaiExcel(row[colIdx.namaPG]) : '',
         korsubTematikISO: tglKT.iso || (tglKT.janggal ? tglKT.teks : ''),
         korsubSurveiISO: tglKS.iso || (tglKS.janggal ? tglKS.teks : ''),
         kasiISO: tglKasi.iso || (tglKasi.janggal ? tglKasi.teks : ''),
@@ -1998,7 +1998,7 @@ export async function eksporKeExcelOpname(
       noBerkasVal,
       b.nama,
       b.desa || '',
-      b.kecamatan === '-' ? '' : b.kecamatan,
+      b.kecamatanAsli || (b.kecamatan === '-' ? '' : b.kecamatan),
       b.permohonan === '-' ? '' : b.permohonan,
       b.namaPU || '',
       formatTanggalExport(b.tglSPKISO),
@@ -2240,7 +2240,7 @@ export function hitungRekapOpname(daftarBerkas: BerkasRecord[]): RekapOpnameRing
     }
 
     // Rekap Jenis Permohonan
-    const perm = b.permohonan || '-';
+    const perm = normalisasiNamaTeks(b.permohonan || '') || '-';
     if (!mapPerm.has(perm)) {
       mapPerm.set(perm, {
         permohonan: perm,

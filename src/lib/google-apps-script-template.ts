@@ -294,36 +294,70 @@ function hasKeyOverlap_(rowKeys, targetKeys) {
   return false;
 }
 
-function findMatchingRow_(values, layout, rec, prevBerkas) {
+function findMatchingRowFast_(sheet, layout, rec, prevBerkas) {
   var targetKeys = buildRecordKeys_(rec, prevBerkas);
   var colMap = layout.colMap;
-  if (targetKeys.length === 0) return -1;
+  if (targetKeys.length === 0 || layout.lastRow < layout.dataStartRow1) return -1;
 
-  if (typeof rec.rowExcel === 'number' && rec.rowExcel >= layout.dataStartRow1 && rec.rowExcel <= values.length) {
-    var rowAtIdx = values[rec.rowExcel - 1];
-    var rowKeys = extractRowKeys_(rowAtIdx, colMap);
-    if (hasKeyOverlap_(rowKeys, targetKeys)) {
+  if (typeof rec.rowExcel === 'number' && rec.rowExcel >= layout.dataStartRow1 && rec.rowExcel <= layout.lastRow) {
+    var singleRow = sheet.getRange(rec.rowExcel, 1, 1, layout.lastCol).getValues()[0];
+    if (hasKeyOverlap_(extractRowKeys_(singleRow, colMap), targetKeys)) {
       return rec.rowExcel;
     }
   }
 
-  for (var r = values.length - 1; r >= layout.dataStartRow1 - 1; r--) {
-    var rKeys = extractRowKeys_(values[r], colMap);
+  var keyCols = [colMap.berkas, colMap.noBerkas, colMap.tahun, colMap.noBerkasUkur, colMap.nonUkur].filter(function (c) {
+    return c > 0;
+  });
+  if (keyCols.length === 0) return -1;
+
+  var minCol = Math.min.apply(null, keyCols);
+  var maxCol = Math.max.apply(null, keyCols);
+  var numRows = layout.lastRow - layout.dataStartRow1 + 1;
+  var sliceVals = sheet.getRange(layout.dataStartRow1, minCol, numRows, maxCol - minCol + 1).getValues();
+  var offsetColMap = {
+    berkas: colMap.berkas > 0 ? colMap.berkas - minCol + 1 : -1,
+    noBerkas: colMap.noBerkas > 0 ? colMap.noBerkas - minCol + 1 : -1,
+    tahun: colMap.tahun > 0 ? colMap.tahun - minCol + 1 : -1,
+    noBerkasUkur: colMap.noBerkasUkur > 0 ? colMap.noBerkasUkur - minCol + 1 : -1,
+    nonUkur: colMap.nonUkur > 0 ? colMap.nonUkur - minCol + 1 : -1,
+  };
+
+  for (var i = sliceVals.length - 1; i >= 0; i--) {
+    var rKeys = extractRowKeys_(sliceVals[i], offsetColMap);
     if (hasKeyOverlap_(rKeys, targetKeys)) {
-      return r + 1;
+      return layout.dataStartRow1 + i;
     }
   }
   return -1;
 }
 
-function parseIsoToCellValue_(isoVal) {
+var OPNAME_DATE_FORMAT = 'dd/mm/yyyy';
+
+function parseIsoToCellValue_(isoVal, tz) {
   var s = String(isoVal == null ? '' : isoVal).trim();
   if (!s) return '';
   var m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(s);
   if (m) {
-    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    try {
+      return Utilities.parseDate(s, tz || 'Asia/Jakarta', 'yyyy-MM-dd');
+    } catch (e) {
+      return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    }
   }
   return s;
+}
+
+function copyRowFormatFromSheet_(sheet, layout, targetStartRow1, numRows) {
+  if (numRows < 1 || layout.lastRow < layout.dataStartRow1 || layout.lastCol < 1) return;
+  var srcRow1 = layout.lastRow;
+  sheet
+    .getRange(srcRow1, 1, 1, layout.lastCol)
+    .copyTo(
+      sheet.getRange(targetStartRow1, 1, numRows, layout.lastCol),
+      SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+      false
+    );
 }
 
 function formatMatrixCell_(val, tz) {
@@ -340,14 +374,14 @@ function buildFieldPairs_(rec, colMap, fieldsOnly) {
   }
 
   var pairs = [];
-  if (allowed('noBerkas') || allowed('tahun') || allowed('berkas')) {
-    if (colMap.berkas > 0) pairs.push({ col: colMap.berkas, val: rec.berkas || '', isDate: false });
-    if (colMap.noBerkas > 0 && colMap.tahun > 0) {
-      pairs.push({ col: colMap.noBerkas, val: rec.noBerkas || '', isDate: false });
-      pairs.push({ col: colMap.tahun, val: rec.tahun || '', isDate: false });
-    } else if (colMap.noBerkas > 0) {
-      pairs.push({ col: colMap.noBerkas, val: rec.berkas || '', isDate: false });
-    }
+  if (colMap.berkas > 0 && (allowed('berkas') || allowed('noBerkas') || allowed('tahun'))) {
+    pairs.push({ col: colMap.berkas, val: rec.berkas || '', isDate: false });
+  }
+  if (colMap.noBerkas > 0 && colMap.tahun > 0) {
+    if (allowed('noBerkas')) pairs.push({ col: colMap.noBerkas, val: rec.noBerkas || '', isDate: false });
+    if (allowed('tahun')) pairs.push({ col: colMap.tahun, val: rec.tahun || '', isDate: false });
+  } else if (colMap.noBerkas > 0 && (allowed('noBerkas') || allowed('tahun') || allowed('berkas'))) {
+    pairs.push({ col: colMap.noBerkas, val: rec.berkas || '', isDate: false });
   }
   if (allowed('noBerkasUkur') && colMap.noBerkasUkur > 0) {
     var valUkur = rec.noBerkasUkur || ((colMap.noBerkas === -1 && colMap.berkas === -1 && !rec.nonUkur) ? (rec.berkas || '') : '');
@@ -428,20 +462,60 @@ function handlePull_(ss, body) {
   };
 }
 
-function writePairsToSheetRow_(sheet, row1, pairs, skipFormulasStats) {
-  var i, pair, cell, nextVal;
+function writePairsToSheetRow_(sheet, layout, row1, pairs, tz, skipFormulasStats, isNewRow) {
+  if (!pairs || pairs.length === 0) return;
+
+  var i, pair, colIdx0, cell, existingVal, nextVal, curFmt;
+  var rowRange = sheet.getRange(row1, 1, 1, layout.lastCol);
+  var rowVals = rowRange.getValues()[0];
+  var rowFormulas = isNewRow ? null : rowRange.getFormulas()[0];
+  var rowFmts = rowRange.getNumberFormats()[0];
+
+  if (isNewRow) {
+    var dateColsToFormat = [];
+    for (i = 0; i < pairs.length; i++) {
+      pair = pairs[i];
+      if (pair.col < 1 || pair.col > layout.lastCol) continue;
+      colIdx0 = pair.col - 1;
+      nextVal = pair.isDate
+        ? parseIsoToCellValue_(pair.val, tz)
+        : String(pair.val == null ? '' : pair.val);
+      rowVals[colIdx0] = nextVal;
+      if (pair.isDate && nextVal instanceof Date) {
+        dateColsToFormat.push(pair.col);
+      }
+    }
+    rowRange.setValues([rowVals]);
+    for (i = 0; i < dateColsToFormat.length; i++) {
+      sheet.getRange(row1, dateColsToFormat[i]).setNumberFormat(OPNAME_DATE_FORMAT);
+    }
+    return;
+  }
+
   for (i = 0; i < pairs.length; i++) {
     pair = pairs[i];
-    if (pair.col < 1) continue;
-    cell = sheet.getRange(row1, pair.col);
-    if (cell.getFormula()) {
+    if (pair.col < 1 || pair.col > layout.lastCol) continue;
+    colIdx0 = pair.col - 1;
+    if (rowFormulas && rowFormulas[colIdx0]) {
       if (skipFormulasStats) skipFormulasStats.skippedFormulas++;
       continue;
     }
-    nextVal = pair.isDate ? parseIsoToCellValue_(pair.val) : String(pair.val == null ? '' : pair.val);
-    cell.setValue(nextVal);
+    existingVal = rowVals[colIdx0];
+    nextVal = pair.isDate
+      ? parseIsoToCellValue_(pair.val, tz)
+      : String(pair.val == null ? '' : pair.val);
+    curFmt = pair.isDate ? String(rowFmts[colIdx0] || '') : '';
+    var valChanged = valuesDifferForBulk_(existingVal, nextVal, pair.isDate, tz);
+    var needDateFmtFix = pair.isDate && nextVal instanceof Date && curFmt !== OPNAME_DATE_FORMAT;
+    if (!valChanged && !needDateFmtFix) {
+      continue;
+    }
+    cell = sheet.getRange(row1, pair.col);
+    if (valChanged) {
+      cell.setValue(nextVal);
+    }
     if (pair.isDate && nextVal instanceof Date) {
-      cell.setNumberFormat('dd mmm yyyy');
+      cell.setNumberFormat(OPNAME_DATE_FORMAT);
     }
   }
 }
@@ -454,13 +528,13 @@ function handleUpsertBerkas_(ss, body) {
     throw new Error('Header kolom OPNAME belum ditemukan pada sheet "' + sheet.getName() + '".');
   }
 
-  var values = sheet.getRange(1, 1, layout.lastRow, layout.lastCol).getValues();
-  var targetRow1 = findMatchingRow_(values, layout, rec, body.prevBerkas || '');
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Jakarta';
+  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, body.prevBerkas || '');
   var stats = { skippedFormulas: 0 };
 
   if (targetRow1 !== -1) {
     var patchPairs = buildFieldPairs_(rec, layout.colMap, Array.isArray(body.fields) ? body.fields : null);
-    writePairsToSheetRow_(sheet, targetRow1, patchPairs, stats);
+    writePairsToSheetRow_(sheet, layout, targetRow1, patchPairs, tz, stats, false);
     return {
       ok: true,
       action: 'updated',
@@ -470,8 +544,9 @@ function handleUpsertBerkas_(ss, body) {
   }
 
   var insertRow1 = layout.lastRow + 1;
+  copyRowFormatFromSheet_(sheet, layout, insertRow1, 1);
   var fullPairs = buildFieldPairs_(rec, layout.colMap, null);
-  writePairsToSheetRow_(sheet, insertRow1, fullPairs, stats);
+  writePairsToSheetRow_(sheet, layout, insertRow1, fullPairs, tz, stats, true);
   return {
     ok: true,
     action: 'inserted',
@@ -488,8 +563,7 @@ function handleDeleteBerkas_(ss, body) {
     return { ok: true, action: 'noop' };
   }
 
-  var values = sheet.getRange(1, 1, layout.lastRow, layout.lastCol).getValues();
-  var targetRow1 = findMatchingRow_(values, layout, rec, '');
+  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, '');
   if (targetRow1 === -1) {
     return { ok: true, action: 'noop' };
   }
@@ -579,7 +653,7 @@ function handleBulkPush_(ss, body) {
           skippedFormulas++;
           continue;
         }
-        nextVal = pair.isDate ? parseIsoToCellValue_(pair.val) : String(pair.val == null ? '' : pair.val);
+        nextVal = pair.isDate ? parseIsoToCellValue_(pair.val, tz) : String(pair.val == null ? '' : pair.val);
         if (valuesDifferForBulk_(values[targetRow0][col0], nextVal, pair.isDate, tz)) {
           values[targetRow0][col0] = nextVal;
           rowChanged = true;
@@ -595,7 +669,7 @@ function handleBulkPush_(ss, body) {
       for (p = 0; p < pairs.length; p++) {
         pair = pairs[p];
         if (pair.col < 1 || pair.col > layout.lastCol) continue;
-        blankRow[pair.col - 1] = pair.isDate ? parseIsoToCellValue_(pair.val) : String(pair.val == null ? '' : pair.val);
+        blankRow[pair.col - 1] = pair.isDate ? parseIsoToCellValue_(pair.val, tz) : String(pair.val == null ? '' : pair.val);
       }
       newRows.push(blankRow);
     }
@@ -625,7 +699,21 @@ function handleBulkPush_(ss, body) {
   }
 
   if (newRows.length > 0) {
+    copyRowFormatFromSheet_(sheet, layout, layout.lastRow + 1, newRows.length);
     sheet.getRange(layout.lastRow + 1, 1, newRows.length, layout.lastCol).setValues(newRows);
+    var dateColsBulk = [
+      layout.colMap.tglSPK,
+      layout.colMap.tglSetorPU,
+      layout.colMap.korsubTematik,
+      layout.colMap.korsubSurvei,
+      layout.colMap.kasi,
+      layout.colMap.tanggalPosisi,
+    ];
+    for (var dc = 0; dc < dateColsBulk.length; dc++) {
+      if (dateColsBulk[dc] > 0) {
+        sheet.getRange(layout.lastRow + 1, dateColsBulk[dc], newRows.length, 1).setNumberFormat(OPNAME_DATE_FORMAT);
+      }
+    }
   }
 
   return {

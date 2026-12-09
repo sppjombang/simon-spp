@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { eq, inArray } from 'drizzle-orm';
 import { getDbAsync } from '@/db';
 import { berkas, berkasRiwayat, pengaturanAplikasi, riwayatSnapshots } from '@/db/schema';
 import { evaluasiSemuaBerkas, hitungStatistikData } from '@/lib/berkas-engine';
@@ -332,6 +333,45 @@ export async function loadServerState(options?: {
   return result;
 }
 
+function toDbBerkasRow(b: BerkasRecord) {
+  return {
+    id: b.id,
+    rowExcel: b.rowExcel ?? null,
+    noBerkas: b.noBerkas,
+    tahun: b.tahun,
+    berkas: b.berkas,
+    noBerkasUkur: b.noBerkasUkur || '',
+    nonUkur: b.nonUkur || '',
+    nama: b.nama,
+    desa: b.desa || '',
+    kecamatanAsli: b.kecamatanAsli || '',
+    kecamatan: b.kecamatan || '-',
+    permohonan: b.permohonan || '-',
+    namaPU: b.namaPU || '',
+    tglSPKISO: b.tglSPKISO || '',
+    tglSetorPUISO: b.tglSetorPUISO || '',
+    namaPG: b.namaPG || '',
+    korsubTematikISO: b.korsubTematikISO || '',
+    korsubSurveiISO: b.korsubSurveiISO || '',
+    kasiISO: b.kasiISO || '',
+    posisiAsli: b.posisiAsli || '',
+    statusStandar: b.statusStandar || 'Lainnya',
+    petugas: b.petugas || '-',
+    tanggalPosisiISO: b.tanggalPosisiISO || null,
+    tanggalPosisiTeks: b.tanggalPosisiTeks || '-',
+    keterangan: b.keterangan || '',
+    alihmediaSU: b.alihmediaSU || '',
+    tahunJanggal: Boolean(b.tahunJanggal),
+    catatanTahunJanggal: b.catatanTahunJanggal || '',
+    tanggalJanggal: Boolean(b.tanggalJanggal),
+    catatanTanggalJanggal: b.catatanTanggalJanggal || '',
+    berkasGanda: Boolean(b.berkasGanda),
+    catatanGanda: b.catatanGanda || '',
+    tidakDiUnggahanTerakhir: Boolean(b.tidakDiUnggahanTerakhir),
+    tahapan: b.tahapan || [],
+  };
+}
+
 export async function saveServerState(
   state: PersistedAppState,
   options?: { skipSnapshots?: boolean }
@@ -361,42 +401,7 @@ export async function saveServerState(
     ops.push(db.delete(berkas));
     const chunkSize = 250;
     for (let i = 0; i < state.daftarBerkas.length; i += chunkSize) {
-      const chunk = state.daftarBerkas.slice(i, i + chunkSize).map((b) => ({
-        id: b.id,
-        rowExcel: b.rowExcel ?? null,
-        noBerkas: b.noBerkas,
-        tahun: b.tahun,
-        berkas: b.berkas,
-        noBerkasUkur: b.noBerkasUkur || '',
-        nonUkur: b.nonUkur || '',
-        nama: b.nama,
-        desa: b.desa || '',
-        kecamatanAsli: b.kecamatanAsli || '',
-        kecamatan: b.kecamatan || '-',
-        permohonan: b.permohonan || '-',
-        namaPU: b.namaPU || '',
-        tglSPKISO: b.tglSPKISO || '',
-        tglSetorPUISO: b.tglSetorPUISO || '',
-        namaPG: b.namaPG || '',
-        korsubTematikISO: b.korsubTematikISO || '',
-        korsubSurveiISO: b.korsubSurveiISO || '',
-        kasiISO: b.kasiISO || '',
-        posisiAsli: b.posisiAsli || '',
-        statusStandar: b.statusStandar || 'Lainnya',
-        petugas: b.petugas || '-',
-        tanggalPosisiISO: b.tanggalPosisiISO || null,
-        tanggalPosisiTeks: b.tanggalPosisiTeks || '-',
-        keterangan: b.keterangan || '',
-        alihmediaSU: b.alihmediaSU || '',
-        tahunJanggal: Boolean(b.tahunJanggal),
-        catatanTahunJanggal: b.catatanTahunJanggal || '',
-        tanggalJanggal: Boolean(b.tanggalJanggal),
-        catatanTanggalJanggal: b.catatanTanggalJanggal || '',
-        berkasGanda: Boolean(b.berkasGanda),
-        catatanGanda: b.catatanGanda || '',
-        tidakDiUnggahanTerakhir: Boolean(b.tidakDiUnggahanTerakhir),
-        tahapan: b.tahapan || [],
-      }));
+      const chunk = state.daftarBerkas.slice(i, i + chunkSize).map(toDbBerkasRow);
       if (chunk.length > 0) ops.push(db.insert(berkas).values(chunk));
     }
 
@@ -472,6 +477,144 @@ export async function saveServerState(
     }
     throw err;
   }
+}
+
+/**
+ * Menyimpan 1 baris berkas (INSERT/UPDATE) beserta konfigurasi opsional tanpa menulis ulang seluruh tabel `berkas`.
+ */
+export async function upsertSingleBerkas(
+  record: BerkasRecord,
+  nextState: PersistedAppState,
+  options?: { updateConfig?: boolean }
+): Promise<'postgresql' | 'cloudflare-kv' | 'local-file'> {
+  const prevCache = globalForCache.__simonServerStateCache;
+  const db = await getDbAsync();
+  if (db) {
+    const rowVal = toDbBerkasRow(record);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ops: any[] = [
+      db
+        .insert(berkas)
+        .values(rowVal)
+        .onConflictDoUpdate({
+          target: berkas.id,
+          set: {
+            rowExcel: rowVal.rowExcel,
+            noBerkas: rowVal.noBerkas,
+            tahun: rowVal.tahun,
+            berkas: rowVal.berkas,
+            noBerkasUkur: rowVal.noBerkasUkur,
+            nonUkur: rowVal.nonUkur,
+            nama: rowVal.nama,
+            desa: rowVal.desa,
+            kecamatanAsli: rowVal.kecamatanAsli,
+            kecamatan: rowVal.kecamatan,
+            permohonan: rowVal.permohonan,
+            namaPU: rowVal.namaPU,
+            tglSPKISO: rowVal.tglSPKISO,
+            tglSetorPUISO: rowVal.tglSetorPUISO,
+            namaPG: rowVal.namaPG,
+            korsubTematikISO: rowVal.korsubTematikISO,
+            korsubSurveiISO: rowVal.korsubSurveiISO,
+            kasiISO: rowVal.kasiISO,
+            posisiAsli: rowVal.posisiAsli,
+            statusStandar: rowVal.statusStandar,
+            petugas: rowVal.petugas,
+            tanggalPosisiISO: rowVal.tanggalPosisiISO,
+            tanggalPosisiTeks: rowVal.tanggalPosisiTeks,
+            keterangan: rowVal.keterangan,
+            alihmediaSU: rowVal.alihmediaSU,
+            tahunJanggal: rowVal.tahunJanggal,
+            catatanTahunJanggal: rowVal.catatanTahunJanggal,
+            tanggalJanggal: rowVal.tanggalJanggal,
+            catatanTanggalJanggal: rowVal.catatanTanggalJanggal,
+            berkasGanda: rowVal.berkasGanda,
+            catatanGanda: rowVal.catatanGanda,
+            tidakDiUnggahanTerakhir: rowVal.tidakDiUnggahanTerakhir,
+            tahapan: rowVal.tahapan,
+            updatedAt: new Date(),
+          },
+        }),
+    ];
+
+    if (options?.updateConfig !== false && nextState.config) {
+      ops.push(
+        db
+          .insert(pengaturanAplikasi)
+          .values({
+            key: 'simon_config',
+            value: nextState.config,
+          })
+          .onConflictDoUpdate({
+            target: pengaturanAplikasi.key,
+            set: { value: nextState.config, updatedAt: new Date() },
+          })
+      );
+    }
+
+    await db.batch(ops as [typeof ops[0], ...typeof ops]);
+
+    globalForCache.__simonServerStateCache = {
+      ...nextState,
+      source: 'postgresql',
+      snapshotsLoaded: Boolean(prevCache?.snapshotsLoaded),
+    };
+    return 'postgresql';
+  }
+
+  return saveServerState(nextState, { skipSnapshots: true });
+}
+
+/**
+ * Menghapus 1 baris berkas dari tabel `berkas` (dan menyimpan snapshot cadangan baru bila ada) tanpa menulis ulang seluruh tabel `berkas`.
+ */
+export async function deleteSingleBerkas(
+  berkasId: string,
+  nextState: PersistedAppState,
+  options?: { newSnapshot?: RiwayatUnggahanItem; prunedSnapshotIds?: string[] }
+): Promise<'postgresql' | 'cloudflare-kv' | 'local-file'> {
+  const prevCache = globalForCache.__simonServerStateCache;
+  const db = await getDbAsync();
+  if (db) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ops: any[] = [db.delete(berkas).where(eq(berkas.id, berkasId))];
+
+    if (options?.newSnapshot) {
+      const s = options.newSnapshot;
+      ops.push(
+        db
+          .insert(riwayatSnapshots)
+          .values({
+            id: s.id,
+            waktu: s.waktu,
+            namaFile: s.namaFile,
+            pengunggah: s.pengunggah,
+            jumlahValid: s.jumlahValid,
+            daftarBerkasSnapshot: s.daftarBerkasSnapshot || [],
+          })
+          .onConflictDoNothing()
+      );
+    }
+
+    if (options?.prunedSnapshotIds && options.prunedSnapshotIds.length > 0) {
+      ops.push(
+        db
+          .delete(riwayatSnapshots)
+          .where(inArray(riwayatSnapshots.id, options.prunedSnapshotIds))
+      );
+    }
+
+    await db.batch(ops as [typeof ops[0], ...typeof ops]);
+
+    globalForCache.__simonServerStateCache = {
+      ...nextState,
+      source: 'postgresql',
+      snapshotsLoaded: options?.newSnapshot ? true : Boolean(prevCache?.snapshotsLoaded),
+    };
+    return 'postgresql';
+  }
+
+  return saveServerState(nextState);
 }
 
 /**

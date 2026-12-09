@@ -368,7 +368,8 @@ function PantauContent({ apiBase }: { apiBase: string }) {
       if (desaNorm && desaNorm !== '-' && (kecamatan === 'ALL' || b.kecamatan === kecamatan)) {
         setDesa.add(desaNorm);
       }
-      if (b.permohonan && b.permohonan !== '-') setPerm.add(b.permohonan);
+      const permNorm = normalisasiNamaTeks(b.permohonan || '');
+      if (permNorm && permNorm !== '-') setPerm.add(permNorm);
       if (b.petugas && b.petugas !== '-' && !/^ALIH\s*MEDIA\b/i.test(b.petugas)) {
         setPet.add(b.petugas);
       }
@@ -452,7 +453,9 @@ function PantauContent({ apiBase }: { apiBase: string }) {
       const cocokKec = kecamatan === 'ALL' || b.kecamatan === kecamatan;
       const cocokDesa =
         desaFilter === 'ALL' || normalisasiNamaTeks(b.desa || '') === desaFilter;
-      const cocokPerm = permohonan === 'ALL' || b.permohonan === permohonan;
+      const cocokPerm =
+        permohonan === 'ALL' ||
+        normalisasiNamaTeks(b.permohonan || '') === normalisasiNamaTeks(permohonan);
       const cocokPet = petugas === 'ALL' || b.petugas === petugas;
 
       let cocokPU = true;

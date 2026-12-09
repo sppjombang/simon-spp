@@ -275,6 +275,7 @@ export default function KelolaView({
       String(b.namaPU || '').toLowerCase().includes(q) ||
       String(b.namaPG || '').toLowerCase().includes(q) ||
       String(b.desa || '').toLowerCase().includes(q) ||
+      String(b.kecamatanAsli || '').toLowerCase().includes(q) ||
       String(b.kecamatan).toLowerCase().includes(q) ||
       String(b.keterangan || '').toLowerCase().includes(q);
 
@@ -371,23 +372,34 @@ export default function KelolaView({
   const selesaiIdx = Math.min(mulai + UKURAN_HALAMAN, hasilTerurut.length);
   const irisan = hasilTerurut.slice(mulai, selesaiIdx);
 
-  const posisiAktifSet = new Set<string>();
-  tabelPemetaanStatus.forEach((m) => {
-    const k = normalisasiNamaTeks(m.kodeExcel);
-    if (k && !/^ALIH\s*MEDIA\b/i.test(k)) posisiAktifSet.add(k);
-  });
+  const posisiAktifMap = new Map<string, string>();
   daftarBerkas.forEach((b) => {
-    const pos = normalisasiNamaTeks(b.posisiAsli || '');
-    if (pos && !/^ALIH\s*MEDIA\b/i.test(pos)) posisiAktifSet.add(pos);
+    const rawPos = String(b.posisiAsli || '').trim();
+    const posNorm = normalisasiNamaTeks(rawPos);
+    if (posNorm && !/^ALIH\s*MEDIA\b/i.test(posNorm) && !posisiAktifMap.has(posNorm)) {
+      posisiAktifMap.set(posNorm, rawPos);
+    }
     const pet = normalisasiNamaTeks(b.petugas || '');
-    if (pet && pet !== '-' && !/^ALIH\s*MEDIA\b/i.test(pet)) posisiAktifSet.add(pet);
+    if (pet && pet !== '-' && !/^ALIH\s*MEDIA\b/i.test(pet) && !posisiAktifMap.has(pet)) {
+      posisiAktifMap.set(pet, pet);
+    }
+  });
+  tabelPemetaanStatus.forEach((m) => {
+    const rawKode = String(m.kodeExcel || '').trim();
+    const k = normalisasiNamaTeks(rawKode);
+    if (k && !/^ALIH\s*MEDIA\b/i.test(k) && !posisiAktifMap.has(k)) {
+      posisiAktifMap.set(k, rawKode);
+    }
   });
 
   const getPosisiOptions = (nilaiSekarang: string) => {
-    const setOpsi = new Set(posisiAktifSet);
-    const curr = normalisasiNamaTeks(nilaiSekarang || '');
-    if (curr) setOpsi.add(curr);
-    return Array.from(setOpsi).sort((a, b) => a.localeCompare(b, 'id'));
+    const mapOpsi = new Map(posisiAktifMap);
+    const rawCurr = String(nilaiSekarang || '').trim();
+    const currNorm = normalisasiNamaTeks(rawCurr);
+    if (currNorm) {
+      mapOpsi.set(currNorm, rawCurr);
+    }
+    return Array.from(mapOpsi.values()).sort((a, b) => a.localeCompare(b, 'id'));
   };
 
   const quickTabs: { id: KelolaTab; label: string }[] = [
@@ -821,19 +833,19 @@ export default function KelolaView({
                   const tglVal = adalahTanggalISOValid(b.tanggalPosisiISO)
                     ? b.tanggalPosisiISO
                     : '';
-                  const normNow = normalisasiNamaTeks(b.posisiAsli);
+                  const posisiNow = String(b.posisiAsli || '').trim();
                   const opsiPosisi = getPosisiOptions(b.posisiAsli);
 
                   const kontrolPosisi = (
                     <div className="space-y-1 min-w-[155px]">
                       <select
-                        value={normNow}
+                        value={posisiNow}
                         onChange={(e) => onQuickUpdatePosisi(b.id, e.target.value)}
                         className="select-clean w-full py-1.5 px-2.5 rounded-lg bg-[#F7F9FC] dark:bg-[#162038] border border-slate-200 dark:border-slate-700/70 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue cursor-pointer"
                       >
                         <option value="">(Kosong)</option>
                         {opsiPosisi.map((p) => (
-                          <option key={p} value={normalisasiNamaTeks(p)}>
+                          <option key={p} value={p}>
                             {p}
                           </option>
                         ))}
@@ -905,7 +917,7 @@ export default function KelolaView({
                         {b.nama}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">{b.desa || '-'}</td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">{b.kecamatan}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">{b.kecamatanAsli || b.kecamatan}</td>
                       <td className="py-2.5 px-3 min-w-[190px] max-w-xs">
                         <span className="line-clamp-2">{b.permohonan}</span>
                       </td>

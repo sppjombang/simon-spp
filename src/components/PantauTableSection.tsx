@@ -1166,7 +1166,7 @@ export default function PantauTableSection({
                       {b.nama}
                     </td>
                     <td className="py-3 px-3 align-top whitespace-nowrap">{b.desa || '-'}</td>
-                    <td className="py-3 px-3 align-top whitespace-nowrap">{b.kecamatan}</td>
+                    <td className="py-3 px-3 align-top whitespace-nowrap">{b.kecamatanAsli || b.kecamatan}</td>
                     <td className="py-3 px-3 align-top min-w-[200px] max-w-xs">
                       <span className="line-clamp-2">{b.permohonan}</span>
                     </td>

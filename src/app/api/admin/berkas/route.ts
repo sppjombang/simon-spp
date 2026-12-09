@@ -15,7 +15,8 @@ import {
   getVersiAktifMeta,
   loadServerState,
   logBerkasAudit,
-  saveServerState,
+  saveConfigOnly,
+  upsertSingleBerkas,
 } from '@/lib/server-store';
 import type { SheetSyncStatusResult } from '@/types/simon';
 
@@ -99,32 +100,39 @@ export async function POST(request: Request) {
     );
 
     const nextPetugasDikenal = [...state.config.petugasDikenal];
+    let petugasDikenalBerubah = false;
     if (
       recordBaru.statusStandar === 'Diproses SPP' &&
       recordBaru.petugas !== '-' &&
       !nextPetugasDikenal.includes(recordBaru.petugas)
     ) {
       nextPetugasDikenal.push(normalisasiNamaTeks(recordBaru.petugas));
+      petugasDikenalBerubah = true;
     }
 
+    const nextConfigBase = petugasDikenalBerubah
+      ? { ...state.config, petugasDikenal: nextPetugasDikenal }
+      : state.config;
     const nextList = [recordBaru, ...state.daftarBerkas];
-    await saveServerState(
-      {
-        config: { ...state.config, petugasDikenal: nextPetugasDikenal },
-        daftarBerkas: nextList,
-        riwayatUnggahan: state.riwayatUnggahan,
-      },
-      { skipSnapshots: true }
-    );
-
-    await logBerkasAudit({
-      berkasId: recordBaru.id,
-      diubahOleh: auth.session.user?.username || 'admin',
-      peran: 'ADMIN',
-      posisiBaru: recordBaru.posisiAsli,
-      statusBaru: recordBaru.statusStandar,
-      keterangan: 'Tambah berkas baru',
-    });
+    await Promise.all([
+      upsertSingleBerkas(
+        recordBaru,
+        {
+          config: nextConfigBase,
+          daftarBerkas: nextList,
+          riwayatUnggahan: state.riwayatUnggahan,
+        },
+        { updateConfig: petugasDikenalBerubah }
+      ),
+      logBerkasAudit({
+        berkasId: recordBaru.id,
+        diubahOleh: auth.session.user?.username || 'admin',
+        peran: 'ADMIN',
+        posisiBaru: recordBaru.posisiAsli,
+        statusBaru: recordBaru.statusStandar,
+        keterangan: 'Tambah berkas baru',
+      }),
+    ]);
 
     let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
     let finalRecord = recordBaru;
@@ -135,22 +143,21 @@ export async function POST(request: Request) {
         sheetSync,
         `Tambah ${recordBaru.berkas}`
       );
+      const nextSyncedConfig = {
+        ...nextConfigBase,
+        googleSheet: nextGsCfg,
+      };
       if (sheetSync.ok && typeof sheetSync.rowExcel === 'number') {
         finalRecord = { ...recordBaru, rowExcel: sheetSync.rowExcel };
-      }
-      const syncedList = [finalRecord, ...state.daftarBerkas];
-      await saveServerState(
-        {
-          config: {
-            ...state.config,
-            petugasDikenal: nextPetugasDikenal,
-            googleSheet: nextGsCfg,
-          },
+        const syncedList = [finalRecord, ...state.daftarBerkas];
+        await upsertSingleBerkas(finalRecord, {
+          config: nextSyncedConfig,
           daftarBerkas: syncedList,
           riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { skipSnapshots: true }
-      );
+        });
+      } else {
+        await saveConfigOnly(nextSyncedConfig);
+      }
     }
 
     return NextResponse.json({

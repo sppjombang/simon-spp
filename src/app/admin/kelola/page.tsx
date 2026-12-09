@@ -290,40 +290,53 @@ function KelolaContent() {
   );
 
   const { dlKecamatan, dlPermohonan, dlNamaPU, dlNamaPG, dlPosisi } = useMemo(() => {
-    const setKec = new Set<string>();
-    const setPerm = new Set<string>();
-    const setPU = new Set<string>();
-    const setPG = new Set<string>();
-    const dlPos = new Set<string>();
+    const mapKec = new Map<string, string>();
+    const mapPerm = new Map<string, string>();
+    const mapPU = new Map<string, string>();
+    const mapPG = new Map<string, string>();
+    const mapPos = new Map<string, string>();
+
+    const tambahAsli = (map: Map<string, string>, rawVal: string) => {
+      const raw = String(rawVal || '').trim();
+      const norm = normalisasiNamaTeks(raw);
+      if (norm && norm !== '-' && !map.has(norm)) {
+        map.set(norm, raw);
+      }
+    };
 
     daftarBerkas.forEach((b) => {
-      if (b.kecamatan && b.kecamatan !== '-') setKec.add(b.kecamatan);
-      if (b.permohonan && b.permohonan !== '-') setPerm.add(b.permohonan);
-      if (b.petugas && b.petugas !== '-' && !/^ALIH\s*MEDIA\b/i.test(b.petugas)) {
-        dlPos.add(b.petugas);
+      tambahAsli(mapKec, b.kecamatanAsli || (b.kecamatan !== '-' ? b.kecamatan : ''));
+      tambahAsli(mapPerm, b.permohonan || '');
+      const rawPos = String(b.posisiAsli || '').trim();
+      const posNorm = normalisasiNamaTeks(rawPos);
+      if (posNorm && !/^ALIH\s*MEDIA\b/i.test(posNorm) && !mapPos.has(posNorm)) {
+        mapPos.set(posNorm, rawPos);
       }
-      const posNorm = normalisasiNamaTeks(b.posisiAsli || '');
-      if (posNorm && !/^ALIH\s*MEDIA\b/i.test(posNorm)) dlPos.add(posNorm);
-      const puNorm = normalisasiNamaTeks(b.namaPU || '');
-      if (puNorm) setPU.add(puNorm);
-      const pgNorm = normalisasiNamaTeks(b.namaPG || '');
-      if (pgNorm) setPG.add(pgNorm);
+      if (b.petugas && b.petugas !== '-' && !/^ALIH\s*MEDIA\b/i.test(b.petugas)) {
+        const petNorm = normalisasiNamaTeks(b.petugas);
+        if (petNorm && !mapPos.has(petNorm)) mapPos.set(petNorm, b.petugas);
+      }
+      tambahAsli(mapPU, b.namaPU || '');
+      tambahAsli(mapPG, b.namaPG || '');
     });
     tabelPemetaanStatus.forEach((m) => {
-      const k = normalisasiNamaTeks(m.kodeExcel);
-      if (k && !/^ALIH\s*MEDIA\b/i.test(k)) dlPos.add(k);
+      const rawKode = String(m.kodeExcel || '').trim();
+      const k = normalisasiNamaTeks(rawKode);
+      if (k && !/^ALIH\s*MEDIA\b/i.test(k) && !mapPos.has(k)) {
+        mapPos.set(k, rawKode);
+      }
     });
 
-    const sortId = (s: Set<string>) =>
-      Array.from(s).sort((a, b) => a.localeCompare(b, 'id'));
+    const sortMap = (m: Map<string, string>) =>
+      Array.from(m.values()).sort((a, b) => a.localeCompare(b, 'id'));
     const adaData = daftarBerkas.length > 0;
 
     return {
-      dlKecamatan: adaData ? sortId(setKec) : [],
-      dlPermohonan: adaData ? sortId(setPerm) : [],
-      dlNamaPU: adaData ? sortId(setPU) : [],
-      dlNamaPG: adaData ? sortId(setPG) : [],
-      dlPosisi: sortId(dlPos),
+      dlKecamatan: adaData ? sortMap(mapKec) : [],
+      dlPermohonan: adaData ? sortMap(mapPerm) : [],
+      dlNamaPU: adaData ? sortMap(mapPU) : [],
+      dlNamaPG: adaData ? sortMap(mapPG) : [],
+      dlPosisi: sortMap(mapPos),
     };
   }, [daftarBerkas, tabelPemetaanStatus]);
 

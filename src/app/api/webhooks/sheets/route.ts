@@ -7,7 +7,7 @@ import { formatWaktuWib } from '@/lib/google-sheets-bridge';
 import {
   loadServerState,
   logBerkasAudit,
-  saveServerState,
+  upsertSingleBerkas,
 } from '@/lib/server-store';
 
 async function safeEqualToken(a: string, b: string): Promise<boolean> {
@@ -208,28 +208,26 @@ export async function POST(request: Request) {
         : {}),
     };
 
-    await saveServerState(
-      {
+    await Promise.all([
+      upsertSingleBerkas(evaluated, {
         config: nextConfig,
         daftarBerkas: nextList,
         riwayatUnggahan: state.riwayatUnggahan,
-      },
-      { skipSnapshots: true }
-    );
-
-    await logBerkasAudit({
-      berkasId: evaluated.id,
-      diubahOleh: 'google-sheets-webhook',
-      peran: 'SYSTEM',
-      posisiLama: existing?.posisiAsli ?? null,
-      posisiBaru: evaluated.posisiAsli,
-      statusLama: existing?.statusStandar ?? null,
-      statusBaru: evaluated.statusStandar,
-      keterangan:
-        matchIdx !== -1
-          ? 'Sinkron edit dari Google Sheets'
-          : 'Sinkron baris baru dari Google Sheets',
-    });
+      }),
+      logBerkasAudit({
+        berkasId: evaluated.id,
+        diubahOleh: 'google-sheets-webhook',
+        peran: 'SYSTEM',
+        posisiLama: existing?.posisiAsli ?? null,
+        posisiBaru: evaluated.posisiAsli,
+        statusLama: existing?.statusStandar ?? null,
+        statusBaru: evaluated.statusStandar,
+        keterangan:
+          matchIdx !== -1
+            ? 'Sinkron edit dari Google Sheets'
+            : 'Sinkron baris baru dari Google Sheets',
+      }),
+    ]);
 
     return NextResponse.json(
       {

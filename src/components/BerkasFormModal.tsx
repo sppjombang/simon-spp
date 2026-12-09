@@ -8,7 +8,6 @@ import {
   formatLabelStatus,
   gayaLencanaStatus,
   isoKeDdMmYyyy,
-  normalisasiNamaTeks,
   parseInputTanggalFleksibel,
   petakanPosisiKeStatus,
   tanggalHariIniISO,
@@ -217,12 +216,29 @@ export default function BerkasFormModal({
   const [keterangan, setKeterangan] = useState('');
   const [noteSpk, setNoteSpk] = useState('');
   const [konfirmasiHapus, setKonfirmasiHapus] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const rawDateFallbackRef = useRef<{
+    tglSPKISO: string;
+    tglSetorPUISO: string;
+    korsubTematikISO: string;
+    korsubSurveiISO: string;
+    kasiISO: string;
+    tanggalPosisiISO: string;
+  }>({
+    tglSPKISO: '',
+    tglSetorPUISO: '',
+    korsubTematikISO: '',
+    korsubSurveiISO: '',
+    kasiISO: '',
+    tanggalPosisiISO: '',
+  });
 
   const adalahEdit = Boolean(editingBerkasId);
 
   useEffect(() => {
     if (!open) {
       initKeyRef.current = null;
+      setSaving(false);
       return;
     }
     const initKey = `${editingBerkasId ?? 'NEW'}`;
@@ -241,6 +257,24 @@ export default function BerkasFormModal({
       setKecamatan(b.kecamatanAsli || (b.kecamatan === '-' ? '' : b.kecamatan) || '');
       setPermohonan(b.permohonan === '-' ? '' : b.permohonan || '');
       setNamaPU(b.namaPU || '');
+      rawDateFallbackRef.current = {
+        tglSPKISO: b.tglSPKISO && !adalahTanggalISOValid(b.tglSPKISO) ? b.tglSPKISO : '',
+        tglSetorPUISO:
+          b.tglSetorPUISO && !adalahTanggalISOValid(b.tglSetorPUISO) ? b.tglSetorPUISO : '',
+        korsubTematikISO:
+          b.korsubTematikISO && !adalahTanggalISOValid(b.korsubTematikISO)
+            ? b.korsubTematikISO
+            : '',
+        korsubSurveiISO:
+          b.korsubSurveiISO && !adalahTanggalISOValid(b.korsubSurveiISO)
+            ? b.korsubSurveiISO
+            : '',
+        kasiISO: b.kasiISO && !adalahTanggalISOValid(b.kasiISO) ? b.kasiISO : '',
+        tanggalPosisiISO:
+          b.tanggalPosisiISO && !adalahTanggalISOValid(b.tanggalPosisiISO)
+            ? b.tanggalPosisiISO
+            : '',
+      };
       setTglSPKISO(adalahTanggalISOValid(b.tglSPKISO) ? b.tglSPKISO : '');
       setTglSetorPUISO(adalahTanggalISOValid(b.tglSetorPUISO) ? b.tglSetorPUISO : '');
       setNamaPG(b.namaPG || '');
@@ -265,6 +299,14 @@ export default function BerkasFormModal({
       setKecamatan('');
       setPermohonan('');
       setNamaPU('');
+      rawDateFallbackRef.current = {
+        tglSPKISO: '',
+        tglSetorPUISO: '',
+        korsubTematikISO: '',
+        korsubSurveiISO: '',
+        kasiISO: '',
+        tanggalPosisiISO: '',
+      };
       setTglSPKISO('');
       setTglSetorPUISO('');
       setNamaPG('');
@@ -307,10 +349,11 @@ export default function BerkasFormModal({
 
   const submitForm = async (e: React.FormEvent | null, tambahLagi: boolean) => {
     if (e) e.preventDefault();
+    if (saving) return;
     const noB = bersihkanNilaiExcel(noBerkas);
     const th = bersihkanNilaiExcel(tahun);
-    const nm = normalisasiNamaTeks(nama);
-    const perm = normalisasiNamaTeks(permohonan);
+    const nm = bersihkanNilaiExcel(nama);
+    const perm = bersihkanNilaiExcel(permohonan);
 
     if (!noB || !th || !nm || !perm) {
       onToast('Lengkapi field wajib: NO BERKAS, TAHUN, NAMA PEMOHON, dan JENIS PERMOHONAN.');
@@ -322,32 +365,39 @@ export default function BerkasFormModal({
       return;
     }
 
-    const kecSimpan = normalisasiNamaTeks(kecamatan);
+    const kecSimpan = bersihkanNilaiExcel(kecamatan);
     const thSimpan = th;
+    const rawFallback = rawDateFallbackRef.current;
 
-    const ok = await onSimpan(
-      {
-        noBerkas: noB,
-        tahun: th,
-        noBerkasUkur: normalisasiNamaTeks(noBerkasUkur),
-        nonUkur: normalisasiNamaTeks(nonUkur),
-        nama: nm,
-        desa: normalisasiNamaTeks(desa),
-        kecamatanAsli: kecSimpan,
-        permohonan: perm,
-        namaPU: normalisasiNamaTeks(namaPU),
-        tglSPKISO,
-        tglSetorPUISO,
-        namaPG: normalisasiNamaTeks(namaPG),
-        korsubTematikISO,
-        korsubSurveiISO,
-        kasiISO,
-        posisiAsli: normalisasiNamaTeks(posisi),
-        tanggalPosisiISO: tglPosisiISO,
-        keterangan: keterangan.trim(),
-      },
-      tambahLagi
-    );
+    setSaving(true);
+    let ok = false;
+    try {
+      ok = await onSimpan(
+        {
+          noBerkas: noB,
+          tahun: th,
+          noBerkasUkur: bersihkanNilaiExcel(noBerkasUkur),
+          nonUkur: bersihkanNilaiExcel(nonUkur),
+          nama: nm,
+          desa: bersihkanNilaiExcel(desa),
+          kecamatanAsli: kecSimpan,
+          permohonan: perm,
+          namaPU: bersihkanNilaiExcel(namaPU),
+          tglSPKISO: tglSPKISO || rawFallback.tglSPKISO,
+          tglSetorPUISO: tglSetorPUISO || rawFallback.tglSetorPUISO,
+          namaPG: bersihkanNilaiExcel(namaPG),
+          korsubTematikISO: korsubTematikISO || rawFallback.korsubTematikISO,
+          korsubSurveiISO: korsubSurveiISO || rawFallback.korsubSurveiISO,
+          kasiISO: kasiISO || rawFallback.kasiISO,
+          posisiAsli: bersihkanNilaiExcel(posisi),
+          tanggalPosisiISO: tglPosisiISO || rawFallback.tanggalPosisiISO,
+          keterangan: keterangan.trim(),
+        },
+        tambahLagi
+      );
+    } finally {
+      setSaving(false);
+    }
 
     if (ok && tambahLagi && !editingBerkasId) {
       setNoBerkas('');
@@ -359,6 +409,14 @@ export default function BerkasFormModal({
       setKecamatan(kecSimpan);
       setPermohonan('');
       setNamaPU('');
+      rawDateFallbackRef.current = {
+        tglSPKISO: '',
+        tglSetorPUISO: '',
+        korsubTematikISO: '',
+        korsubSurveiISO: '',
+        kasiISO: '',
+        tanggalPosisiISO: '',
+      };
       setTglSPKISO('');
       setTglSetorPUISO('');
       setNamaPG('');
@@ -493,7 +551,7 @@ export default function BerkasFormModal({
                   value={nama}
                   onChange={(e) => setNama(e.target.value)}
                   placeholder="Nama lengkap pemohon..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-900 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
               <div className="sm:col-span-6">
@@ -506,7 +564,7 @@ export default function BerkasFormModal({
                   value={noBerkasUkur}
                   onChange={(e) => setNoBerkasUkur(e.target.value)}
                   placeholder="Kosongkan jika belum ada..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue tabular-nums"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue tabular-nums"
                 />
               </div>
               <div className="sm:col-span-6">
@@ -519,7 +577,7 @@ export default function BerkasFormModal({
                   value={nonUkur}
                   onChange={(e) => setNonUkur(e.target.value)}
                   placeholder="Kosongkan jika belum ada..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue tabular-nums"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue tabular-nums"
                 />
               </div>
               <div className="sm:col-span-4">
@@ -532,7 +590,7 @@ export default function BerkasFormModal({
                   value={desa}
                   onChange={(e) => setDesa(e.target.value)}
                   placeholder="Nama desa..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
               <div className="sm:col-span-4">
@@ -546,7 +604,7 @@ export default function BerkasFormModal({
                   value={kecamatan}
                   onChange={(e) => setKecamatan(e.target.value)}
                   placeholder="Pilih / ketik kecamatan..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
               <div className="sm:col-span-4">
@@ -561,7 +619,7 @@ export default function BerkasFormModal({
                   value={permohonan}
                   onChange={(e) => setPermohonan(e.target.value)}
                   placeholder="Pilih jenis permohonan..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
             </div>
@@ -584,7 +642,7 @@ export default function BerkasFormModal({
                   value={namaPU}
                   onChange={(e) => setNamaPU(e.target.value)}
                   placeholder="Pilih / ketik Nama PU..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold focus:outline-none focus:border-brand-blue"
                 />
               </div>
 
@@ -618,7 +676,7 @@ export default function BerkasFormModal({
                   value={namaPG}
                   onChange={(e) => setNamaPG(e.target.value)}
                   placeholder="Pilih / ketik Nama PG..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-semibold focus:outline-none focus:border-brand-blue"
                 />
               </div>
 
@@ -684,7 +742,7 @@ export default function BerkasFormModal({
                     }
                   }}
                   placeholder="SELESAI, LOKET, atau Nama Petugas..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-bold text-slate-900 dark:text-slate-100 uppercase focus:outline-none focus:border-brand-blue"
+                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
 
@@ -748,7 +806,8 @@ export default function BerkasFormModal({
             <button
               type="button"
               onClick={onTutup}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-[#10172A] text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5"
+              disabled={saving}
+              className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-[#10172A] text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 disabled:opacity-50"
             >
               Batal
             </button>
@@ -757,17 +816,22 @@ export default function BerkasFormModal({
                 type="button"
                 id="btn-simpan-tambah-lagi"
                 onClick={() => submitForm(null, true)}
-                className="px-4 py-2.5 rounded-xl border border-brand-blue/40 bg-blue-50 dark:bg-blue-500/15 text-brand-blue hover:bg-blue-100 dark:hover:bg-blue-500/25 text-xs font-bold transition-smooth"
+                disabled={saving}
+                className="px-4 py-2.5 rounded-xl border border-brand-blue/40 bg-blue-50 dark:bg-blue-500/15 text-brand-blue hover:bg-blue-100 dark:hover:bg-blue-500/25 disabled:opacity-50 text-xs font-bold transition-smooth"
               >
-                Simpan &amp; Tambah Lagi
+                {saving ? 'Menyimpan...' : 'Simpan & Tambah Lagi'}
               </button>
             )}
             <button
               type="submit"
               form="form-berkas-opname"
-              className="px-5 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-xs font-bold shadow-blue-glow transition-smooth"
+              disabled={saving}
+              className="px-5 py-2.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark disabled:opacity-60 text-white text-xs font-bold shadow-blue-glow transition-smooth inline-flex items-center gap-2"
             >
-              Simpan Berkas
+              {saving && (
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+              )}
+              <span>{saving ? 'Menyimpan...' : 'Simpan Berkas'}</span>
             </button>
           </div>
         </div>
