@@ -108,6 +108,8 @@ export async function POST(request: Request) {
     }
 
     const targetBerkasKey = normKey(`${noBerkas}/${tahun}`);
+    const targetUkurKey = normKey(rec.noBerkasUkur);
+    const targetTahunKey = normKey(tahun);
     const rowExcel =
       typeof body.rowExcel === 'number' && Number.isFinite(body.rowExcel)
         ? body.rowExcel
@@ -115,23 +117,29 @@ export async function POST(request: Request) {
         ? rec.rowExcel
         : undefined;
 
+    const cocokRekord = (b: {
+      berkas: string;
+      noBerkasUkur: string;
+      nonUkur: string;
+      tahun: string;
+    }) =>
+      normKey(b.berkas) === targetBerkasKey ||
+      normKey(b.noBerkasUkur) === targetBerkasKey ||
+      normKey(b.nonUkur) === targetBerkasKey ||
+      Boolean(
+        targetUkurKey &&
+          normKey(b.tahun) === targetTahunKey &&
+          normKey(b.noBerkasUkur) === targetUkurKey
+      );
+
     let matchIdx = -1;
     if (rowExcel !== undefined) {
       matchIdx = state.daftarBerkas.findIndex(
-        (b) =>
-          b.rowExcel === rowExcel &&
-          (normKey(b.berkas) === targetBerkasKey ||
-            normKey(b.noBerkasUkur) === targetBerkasKey ||
-            normKey(b.nonUkur) === targetBerkasKey)
+        (b) => b.rowExcel === rowExcel && cocokRekord(b)
       );
     }
     if (matchIdx === -1) {
-      matchIdx = state.daftarBerkas.findIndex(
-        (b) =>
-          normKey(b.berkas) === targetBerkasKey ||
-          normKey(b.noBerkasUkur) === targetBerkasKey ||
-          normKey(b.nonUkur) === targetBerkasKey
-      );
+      matchIdx = state.daftarBerkas.findIndex((b) => cocokRekord(b));
     }
 
     const ctx = {
@@ -140,11 +148,16 @@ export async function POST(request: Request) {
       petugasDikenal: new Set(state.config.petugasDikenal),
     };
 
+    const safeRowKey = rowExcel !== undefined ? String(rowExcel) : 'row';
+    const safeNoKey = normKey(noBerkas).replace(/[^A-Z0-9_-]/g, '') || '0';
+    const safeThnKey = normKey(tahun).replace(/[^A-Z0-9_-]/g, '') || '0';
+    const deterministicId = `gs-${safeRowKey}-${safeNoKey}-${safeThnKey}`.slice(0, 120);
+
     const existing = matchIdx !== -1 ? state.daftarBerkas[matchIdx] : null;
     const evaluated = evaluasiBerkasDenganAturan(
       {
         ...(existing || {
-          id: `gs-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          id: deterministicId,
           alihmediaSU: '',
           catatanTahunJanggal: '',
           catatanTanggalJanggal: '',

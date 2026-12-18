@@ -54,7 +54,7 @@ export interface BridgePullResponse {
 interface BridgeMutationResponse {
   ok: boolean;
   message?: string;
-  action?: 'inserted' | 'updated' | 'deleted' | 'noop';
+  action?: 'inserted' | 'updated' | 'deleted' | 'noop' | 'not_found';
   rowExcel?: number;
   skippedFormulas?: number;
 }
@@ -298,6 +298,85 @@ export async function pullMatrixFromAppsScript(cfg: {
   };
 }
 
+export async function syncUpdateBerkasToSheets(
+  cfg: GoogleSheetConfig,
+  berkas: BerkasRecord,
+  options?: {
+    prevBerkas?: string;
+    prevNoBerkas?: string;
+    prevTahun?: string;
+    prevNoBerkasUkur?: string;
+    prevNonUkur?: string;
+    prevNama?: string;
+    fields?: string[];
+  }
+): Promise<SheetSyncStatusResult> {
+  if (!cfg.appsScriptUrl || !cfg.bridgeToken) {
+    return { attempted: false, ok: false, message: 'Bridge 2 arah belum dikonfigurasi.' };
+  }
+
+  const res = await callAppsScriptBridge<BridgeMutationResponse>(
+    cfg.appsScriptUrl,
+    {
+      token: cfg.bridgeToken,
+      action: 'update_berkas',
+      allowInsert: false,
+      sheetName: cfg.namaSheet || '',
+      prevBerkas: options?.prevBerkas || '',
+      prevNoBerkas: options?.prevNoBerkas || '',
+      prevTahun: options?.prevTahun || '',
+      prevNoBerkasUkur: options?.prevNoBerkasUkur || '',
+      prevNonUkur: options?.prevNonUkur || '',
+      prevNama: options?.prevNama || '',
+      ...(options?.fields ? { fields: options.fields } : {}),
+      record: serializeBerkasForBridge(berkas),
+    },
+    SINGLE_SYNC_TIMEOUT_MS
+  );
+
+  if (!res.ok) {
+    if (/aksi tidak dikenali.*update_berkas/i.test(res.message)) {
+      return {
+        attempted: true,
+        ok: false,
+        message:
+          'Skrip Google Apps Script perlu diperbarui agar edit hanya memperbarui baris asli tanpa menambah duplikat. Salin ulang kode Apps Script terbaru di menu Impor & Sinkronisasi lalu Deploy ulang (Manage deployments → Edit → New version).',
+      };
+    }
+    return { attempted: true, ok: false, message: res.message };
+  }
+
+  if (res.data.action === 'inserted') {
+    return {
+      attempted: true,
+      ok: false,
+      action: 'inserted',
+      rowExcel: res.data.rowExcel,
+      message:
+        'Apps Script masih memakai versi lama yang menambah baris baru. Perbarui & deploy ulang skrip Apps Script.',
+    };
+  }
+
+  if (res.data.action === 'not_found') {
+    return {
+      attempted: true,
+      ok: false,
+      action: 'not_found',
+      message:
+        res.data.message ||
+        'Baris berkas tidak ditemukan di Google Sheets (tidak ditambahkan baris baru).',
+    };
+  }
+
+  return {
+    attempted: true,
+    ok: true,
+    action: res.data.action || 'updated',
+    rowExcel: typeof res.data.rowExcel === 'number' ? res.data.rowExcel : berkas.rowExcel,
+    message: 'Tersinkron ke Google Sheets',
+  };
+}
+
 export async function syncUpsertBerkasToSheets(
   cfg: GoogleSheetConfig,
   berkas: BerkasRecord,
@@ -312,6 +391,7 @@ export async function syncUpsertBerkasToSheets(
     {
       token: cfg.bridgeToken,
       action: 'upsert_berkas',
+      allowInsert: true,
       sheetName: cfg.namaSheet || '',
       prevBerkas: options?.prevBerkas || '',
       ...(options?.fields ? { fields: options.fields } : {}),
@@ -354,6 +434,8 @@ export async function syncDeleteBerkasFromSheets(
         id: berkas.id,
         rowExcel: berkas.rowExcel,
         berkas: berkas.berkas,
+        noBerkas: berkas.noBerkas,
+        tahun: berkas.tahun,
         noBerkasUkur: berkas.noBerkasUkur,
         nonUkur: berkas.nonUkur,
       },

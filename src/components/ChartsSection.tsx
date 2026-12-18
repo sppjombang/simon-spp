@@ -292,7 +292,7 @@ export default function ChartsSection({
     return { ...s, x, yTotal, ySelesai, yAktif, label, namaPanjang };
   });
 
-  const buatPathSmooth = (
+  const buatPathLinear = (
     pts: typeof titik,
     keyY: 'yTotal' | 'ySelesai' | 'yAktif'
   ): string => {
@@ -300,19 +300,14 @@ export default function ChartsSection({
     if (pts.length === 1) {
       return `M ${(pts[0].x - 24).toFixed(1)} ${pts[0][keyY].toFixed(1)} L ${(pts[0].x + 24).toFixed(1)} ${pts[0][keyY].toFixed(1)}`;
     }
-    let d = `M ${pts[0].x.toFixed(1)} ${pts[0][keyY].toFixed(1)}`;
-    for (let i = 1; i < pts.length; i++) {
-      const prev = pts[i - 1];
-      const curr = pts[i];
-      const cx = ((prev.x + curr.x) / 2).toFixed(1);
-      d += ` C ${cx} ${prev[keyY].toFixed(1)}, ${cx} ${curr[keyY].toFixed(1)}, ${curr.x.toFixed(1)} ${curr[keyY].toFixed(1)}`;
-    }
-    return d;
+    return pts
+      .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt[keyY].toFixed(1)}`)
+      .join(' ');
   };
 
-  const dMasuk = buatPathSmooth(titik, 'yTotal');
-  const dSelesai = buatPathSmooth(titik, 'ySelesai');
-  const dAktif = buatPathSmooth(titik, 'yAktif');
+  const dMasuk = buatPathLinear(titik, 'yTotal');
+  const dSelesai = buatPathLinear(titik, 'ySelesai');
+  const dAktif = buatPathLinear(titik, 'yAktif');
   const dArea =
     titik.length > 1
       ? `${dMasuk} L ${titik[titik.length - 1].x.toFixed(1)} ${yBottom} L ${titik[0].x.toFixed(1)} ${yBottom} Z`
@@ -691,6 +686,7 @@ export default function ChartsSection({
                         stroke="#B030F8"
                         strokeWidth="2.2"
                         strokeDasharray="5 5"
+                        strokeLinejoin="round"
                         style={{ opacity: garisSelesaiTampil ? '1' : '0.1' }}
                         className="transition-smooth pointer-events-none"
                       />
@@ -701,6 +697,7 @@ export default function ChartsSection({
                         stroke="#FB923C"
                         strokeWidth="2.4"
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                         style={{ opacity: garisAktifTampil ? '1' : '0.1' }}
                         className="transition-smooth pointer-events-none"
                       />
@@ -711,6 +708,7 @@ export default function ChartsSection({
                         stroke="#1967E5"
                         strokeWidth="2.6"
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                         style={{ opacity: garisTotalTampil ? '1' : '0.1' }}
                         className="transition-smooth pointer-events-none"
                       />

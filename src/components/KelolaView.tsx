@@ -6,6 +6,7 @@ import {
   StickyPinnedDock,
   type StickyPinnedItem,
 } from '@/components/PinControls';
+import PosisiChipSelect from '@/components/PosisiChipSelect';
 import { STATUS_STANDAR_LIST, UKURAN_HALAMAN } from '@/data/constants';
 import {
   adalahStatusTuntas,
@@ -798,19 +799,14 @@ export default function KelolaView({
                   const opsiPosisi = getPosisiOptions(b.posisiAsli);
 
                   const kontrolPosisi = (
-                    <div className="space-y-1 min-w-[155px]">
-                      <select
+                    <div className="space-y-1 min-w-[165px]">
+                      <PosisiChipSelect
+                        size="sm"
                         value={posisiNow}
-                        onChange={(e) => onQuickUpdatePosisi(b.id, e.target.value)}
-                        className="select-clean w-full py-1.5 px-2.5 rounded-lg bg-[#F7F9FC] dark:bg-[#162038] border border-slate-200 dark:border-slate-700/70 text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-brand-blue cursor-pointer"
-                      >
-                        <option value="">(Kosong)</option>
-                        {opsiPosisi.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
+                        options={opsiPosisi}
+                        ariaLabel={`Ubah Posisi ${b.berkas}`}
+                        onChange={(nextVal) => onQuickUpdatePosisi(b.id, nextVal)}
+                      />
                       <span
                         className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass}`}
                       >

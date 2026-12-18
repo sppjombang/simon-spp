@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import PosisiChipSelect from '@/components/PosisiChipSelect';
 import {
   adalahTanggalISOValid,
   AturanPemetaanContext,
@@ -8,6 +9,7 @@ import {
   formatLabelStatus,
   gayaLencanaStatus,
   isoKeDdMmYyyy,
+  normalisasiNamaTeks,
   parseInputTanggalFleksibel,
   petakanPosisiKeStatus,
   tanggalHariIniISO,
@@ -19,6 +21,7 @@ interface BerkasFormModalProps {
   editingBerkasId: string | null;
   daftarBerkas: BerkasRecord[];
   aturanCtx: AturanPemetaanContext;
+  opsiPosisi?: string[];
   onTutup: () => void;
   onPindahEdit: (id: string) => void;
   onSimpan: (
@@ -184,6 +187,7 @@ export default function BerkasFormModal({
   editingBerkasId,
   daftarBerkas,
   aturanCtx,
+  opsiPosisi = [],
   onTutup,
   onPindahEdit,
   onSimpan,
@@ -281,7 +285,7 @@ export default function BerkasFormModal({
       setKorsubTematikISO(adalahTanggalISOValid(b.korsubTematikISO) ? b.korsubTematikISO : '');
       setKorsubSurveiISO(adalahTanggalISOValid(b.korsubSurveiISO) ? b.korsubSurveiISO : '');
       setKasiISO(adalahTanggalISOValid(b.kasiISO) ? b.kasiISO : '');
-      setPosisi(b.posisiAsli || '');
+      setPosisi(String(b.posisiAsli || '').trim());
       setTglPosisiISO(adalahTanggalISOValid(b.tanggalPosisiISO) ? b.tanggalPosisiISO : '');
       setKeterangan(b.keterangan || '');
       if (b.tglSPKISO && !adalahTanggalISOValid(b.tglSPKISO)) {
@@ -319,6 +323,23 @@ export default function BerkasFormModal({
       setNoteSpk('');
     }
   }, [open, editingBerkasId, daftarBerkas]);
+
+  const daftarOpsiPosisi = useMemo(() => {
+    const mapOpsi = new Map<string, string>();
+    opsiPosisi.forEach((raw) => {
+      const clean = String(raw || '').trim();
+      const norm = normalisasiNamaTeks(clean);
+      if (norm && !mapOpsi.has(norm)) {
+        mapOpsi.set(norm, clean);
+      }
+    });
+    const rawCurr = String(posisi || '').trim();
+    const currNorm = normalisasiNamaTeks(rawCurr);
+    if (currNorm) {
+      mapOpsi.set(currNorm, rawCurr);
+    }
+    return Array.from(mapOpsi.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [opsiPosisi, posisi]);
 
   if (!open) return null;
 
@@ -729,20 +750,19 @@ export default function BerkasFormModal({
                 <label htmlFor="f-posisi" className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
                   Posisi *
                 </label>
-                <input
+                <PosisiChipSelect
                   id="f-posisi"
-                  list="dl-posisi"
-                  type="text"
-                  value={posisi}
-                  onChange={(e) => {
-                    setPosisi(e.target.value);
+                  size="md"
+                  value={String(posisi || '').trim()}
+                  options={daftarOpsiPosisi}
+                  ariaLabel="Pilih Posisi"
+                  onChange={(nextVal) => {
+                    setPosisi(nextVal);
                     if (editingBerkasId) {
                       const today = tanggalHariIniISO();
                       setTglPosisiISO(today);
                     }
                   }}
-                  placeholder="SELESAI, LOKET, atau Nama Petugas..."
-                  className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#10172A] border border-slate-200 dark:border-slate-700/70 font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-brand-blue"
                 />
               </div>
 

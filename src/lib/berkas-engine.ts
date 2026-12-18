@@ -1567,6 +1567,8 @@ export function analisisMatrixSheet(
     const calon = (matrix[i] || []).map((c) => normalisasiNamaTeks(c));
     if (
       (calon.includes('NO BERKAS') && calon.includes('TAHUN')) ||
+      (calon.includes('NO BERKAS UKUR') &&
+        (calon.includes('TAHUN') || calon.includes('POSISI'))) ||
       (calon.includes('BERKAS') && calon.includes('POSISI')) ||
       ((calon.includes('NO. BERKAS') || calon.includes('NO BERKAS')) && calon.includes('POSISI'))
     ) {
@@ -1662,7 +1664,13 @@ export function analisisMatrixSheet(
     ]),
     namaPU: cariKolom(['Nama PU', 'NAMA PU']),
     tglSPK: cariKolom(['Tanggal SPK', 'TGL SPK']),
-    tglSetorPU: cariKolom(['TGL Setor PU', 'Tanggal Setor PU']),
+    tglSetorPU: cariKolom([
+      'TGL Setor PU',
+      'Tanggal Setor PU',
+      'TGL Setor PU/PG',
+      'Tanggal Setor PU/PG',
+      'TGL SETOR PU / PG',
+    ]),
     namaPG: cariKolom(['Nama PG dan Entry SU', 'Nama PG']),
     korsubTematik: cariKolom(['Korsub Tematik']),
     korsubSurvei: cariKolom(['Korsub Survei']),

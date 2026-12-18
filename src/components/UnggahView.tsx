@@ -9,7 +9,10 @@ import {
   normalisasiNamaTeks,
   parseCsvTeks,
 } from '@/lib/berkas-engine';
-import { generateAppsScriptBridgeCode } from '@/lib/google-apps-script-template';
+import {
+  DEFAULT_SIMON_WEBHOOK_URLS,
+  generateAppsScriptBridgeCode,
+} from '@/lib/google-apps-script-template';
 import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
@@ -153,15 +156,20 @@ export default function UnggahView({
     }
   }, [initialGoogleSheet]);
 
-  const appsScriptCode = useMemo(
-    () =>
-      generateAppsScriptBridgeCode({
-        token: bridgeToken.trim() || 'GANTI_TOKEN_RAHASIA_MIN_16_KARAKTER',
-        defaultSheetName: gsSheetName.trim() || 'OPNAME',
-        webhookUrl: webhookOrigin ? `${webhookOrigin}/api/webhooks/sheets` : '',
-      }),
-    [bridgeToken, gsSheetName, webhookOrigin]
-  );
+  const appsScriptCode = useMemo(() => {
+    const webhookUrls: string[] = [...DEFAULT_SIMON_WEBHOOK_URLS];
+    if (webhookOrigin) {
+      const activeWebhookUrl = `${webhookOrigin}/api/webhooks/sheets`;
+      if (!webhookUrls.includes(activeWebhookUrl)) {
+        webhookUrls.push(activeWebhookUrl);
+      }
+    }
+    return generateAppsScriptBridgeCode({
+      token: bridgeToken.trim() || 'GANTI_TOKEN_RAHASIA_MIN_16_KARAKTER',
+      defaultSheetName: gsSheetName.trim() || 'OPNAME',
+      webhookUrls,
+    });
+  }, [bridgeToken, gsSheetName, webhookOrigin]);
 
   const bridgeBusy = gsLoading || gsSyncingNow || gsTesting || gsSaving;
 

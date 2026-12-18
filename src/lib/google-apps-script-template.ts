@@ -1,3 +1,9 @@
+export const DEFAULT_SIMON_WEBHOOK_URLS = [
+  'https://simonspp-kantahjombang.vercel.app/api/webhooks/sheets',
+  'https://simon-spp.kantahjombang.workers.dev/api/webhooks/sheets',
+  'http://localhost:3000/api/webhooks/sheets',
+] as const;
+
 /**
  * Menghasilkan skrip Google Apps Script (`Code.gs`) untuk koneksi 2 arah Google Sheets <-> SIMON SPP.
  */
@@ -5,6 +11,7 @@ export function generateAppsScriptBridgeCode(options: {
   token: string;
   defaultSheetName?: string;
   webhookUrl?: string;
+  webhookUrls?: string[];
 }): string {
   const tokenJson = JSON.stringify(
     String(options.token || 'GANTI_TOKEN_RAHASIA_MIN_16_KARAKTER').trim()
@@ -12,7 +19,25 @@ export function generateAppsScriptBridgeCode(options: {
   const sheetNameJson = JSON.stringify(
     String(options.defaultSheetName || 'OPNAME').trim() || 'OPNAME'
   );
-  const webhookJson = JSON.stringify(String(options.webhookUrl || '').trim());
+  const baseUrls =
+    Array.isArray(options.webhookUrls) && options.webhookUrls.length > 0
+      ? options.webhookUrls
+      : [...DEFAULT_SIMON_WEBHOOK_URLS];
+  const combinedUrls = [...baseUrls];
+  const singleExtra = String(options.webhookUrl || '').trim();
+  if (singleExtra) combinedUrls.push(singleExtra);
+
+  const uniqueWebhookUrls: string[] = [];
+  for (const raw of combinedUrls) {
+    const trimmed = String(raw || '').trim();
+    if (trimmed && !uniqueWebhookUrls.includes(trimmed)) {
+      uniqueWebhookUrls.push(trimmed);
+    }
+  }
+  const webhookUrlsJson = JSON.stringify(uniqueWebhookUrls, null, 2)
+    .split('\n')
+    .map((line, idx) => (idx === 0 ? line : `  ${line}`))
+    .join('\n');
 
   return `// =========================================================================
 // SIMON SPP <-> Google Spreadsheets Bridge (Koneksi 2 Arah)
@@ -29,7 +54,9 @@ export function generateAppsScriptBridgeCode(options: {
 var CONFIG = {
   BRIDGE_TOKEN: ${tokenJson},
   DEFAULT_SHEET_NAME: ${sheetNameJson},
-  SIMON_WEBHOOK_URL: ${webhookJson},
+  // Daftar URL webhook tujuan (Sheets -> SIMON SPP).
+  // Catatan: URL localhost otomatis dilewati oleh server cloud Google; ganti dengan URL tunnel HTTPS (cloudflared/ngrok) jika ingin tes webhook masuk ke lokal.
+  SIMON_WEBHOOK_URLS: ${webhookUrlsJson},
 };
 
 function doPost(e) {
@@ -48,6 +75,11 @@ function doPost(e) {
     }
     if (action === 'pull') {
       return jsonResponse_(handlePull_(ss, body));
+    }
+    if (action === 'update_berkas') {
+      return jsonResponse_(withScriptLock_(function () {
+        return handleUpdateBerkas_(ss, body);
+      }));
     }
     if (action === 'upsert_berkas') {
       return jsonResponse_(withScriptLock_(function () {
@@ -120,7 +152,7 @@ function resolveTargetSheet_(ss, requestedName) {
   for (i = 0; i < sheets.length; i++) {
     var topRows = sheets[i].getRange(1, 1, Math.min(2, Math.max(1, sheets[i].getLastRow())), Math.max(1, sheets[i].getLastColumn())).getValues();
     var hdr = (topRows[0] || []).map(normHeader_);
-    if ((hdr.indexOf('BERKAS') !== -1 || hdr.indexOf('NO BERKAS') !== -1 || hdr.indexOf('NO. BERKAS') !== -1) && hdr.indexOf('POSISI') !== -1) {
+    if ((hdr.indexOf('BERKAS') !== -1 || hdr.indexOf('NO BERKAS') !== -1 || hdr.indexOf('NO. BERKAS') !== -1 || hdr.indexOf('NO BERKAS UKUR') !== -1) && hdr.indexOf('POSISI') !== -1) {
       return sheets[i];
     }
   }
@@ -143,6 +175,7 @@ function detectOpnameLayout_(sheet) {
     var calon = topValues[i].map(normHeader_);
     if (
       (calon.indexOf('NO BERKAS') !== -1 && calon.indexOf('TAHUN') !== -1) ||
+      (calon.indexOf('NO BERKAS UKUR') !== -1 && (calon.indexOf('TAHUN') !== -1 || calon.indexOf('POSISI') !== -1)) ||
       (calon.indexOf('BERKAS') !== -1 && calon.indexOf('POSISI') !== -1) ||
       ((calon.indexOf('NO. BERKAS') !== -1 || calon.indexOf('NO BERKAS') !== -1) && calon.indexOf('POSISI') !== -1)
     ) {
@@ -226,7 +259,7 @@ function detectOpnameLayout_(sheet) {
     permohonan: cariKolom(['PERMOHONAN', 'JENIS PERMOHONAN'], false),
     namaPU: cariKolom(['Nama PU', 'NAMA PU'], false),
     tglSPK: cariKolom(['Tanggal SPK', 'TGL SPK'], false),
-    tglSetorPU: cariKolom(['TGL Setor PU', 'Tanggal Setor PU'], false),
+    tglSetorPU: cariKolom(['TGL Setor PU', 'Tanggal Setor PU', 'TGL Setor PU/PG', 'Tanggal Setor PU/PG', 'TGL SETOR PU / PG'], false),
     namaPG: cariKolom(['Nama PG dan Entry SU', 'Nama PG', 'NAMA PG & ENTRY SU'], false),
     korsubTematik: cariKolom(['Korsub Tematik'], false),
     korsubSurvei: cariKolom(['Korsub Survei'], false),
@@ -251,32 +284,110 @@ function getRowCell_(rowArr, col1) {
   return v == null ? '' : v;
 }
 
-function extractRowKeys_(rowArr, colMap) {
-  var keys = [];
-  var bVal = normKey_(getRowCell_(rowArr, colMap.berkas));
+function cellToKeyText_(rawVal, tz) {
+  if (rawVal == null || rawVal === '') return '';
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    return Utilities.formatDate(rawVal, tz || 'Asia/Jakarta', 'yyyy-MM-dd');
+  }
+  return String(rawVal);
+}
+
+function stripYearSuffixIfSeparate_(val, tahun) {
+  var s = String(val == null ? '' : val).trim();
+  var thn = String(tahun == null ? '' : tahun).trim();
+  if (!s || !thn) return s;
+  var slashIdx = s.lastIndexOf('/');
+  if (slashIdx > 0 && normKey_(s.slice(slashIdx + 1)) === normKey_(thn)) {
+    return s.slice(0, slashIdx).trim();
+  }
+  return s;
+}
+
+function pushQualifiedKey_(keys, rawVal, thnVal) {
+  var val = normKey_(rawVal);
+  if (!val) return;
+  if (val.indexOf('/') !== -1) {
+    keys.push(val);
+  } else if (thnVal) {
+    keys.push(val + '/' + thnVal);
+  } else {
+    keys.push(val);
+  }
+}
+
+function dedupKeys_(arr) {
+  return arr.filter(function (v, idx, self) {
+    return Boolean(v) && self.indexOf(v) === idx;
+  });
+}
+
+function extractRowKeys_(rowArr, colMap, tz) {
+  var strictKeys = [];
+  var bareKeys = [];
+  var bVal = normKey_(cellToKeyText_(getRowCell_(rowArr, colMap.berkas), tz));
   var noVal = normKey_(getRowCell_(rowArr, colMap.noBerkas));
   var thnVal = normKey_(getRowCell_(rowArr, colMap.tahun));
   var ukurVal = normKey_(getRowCell_(rowArr, colMap.noBerkasUkur));
   var nonUkurVal = normKey_(getRowCell_(rowArr, colMap.nonUkur));
 
-  if (bVal) keys.push(bVal);
-  if (noVal && thnVal && noVal.indexOf('/') === -1) keys.push(noVal + '/' + thnVal);
-  else if (noVal) keys.push(noVal);
-  if (ukurVal) keys.push(ukurVal);
-  if (nonUkurVal) keys.push(nonUkurVal);
-  return keys;
+  if (bVal) {
+    strictKeys.push(bVal);
+    if (bVal.indexOf('/') === -1 && thnVal) {
+      strictKeys.push(bVal + '/' + thnVal);
+    }
+    bareKeys.push(stripYearSuffixIfSeparate_(bVal, thnVal));
+  }
+  pushQualifiedKey_(strictKeys, noVal, thnVal);
+  pushQualifiedKey_(strictKeys, ukurVal, thnVal);
+  pushQualifiedKey_(strictKeys, nonUkurVal, thnVal);
+
+  if (noVal) bareKeys.push(stripYearSuffixIfSeparate_(noVal, thnVal));
+  if (ukurVal) bareKeys.push(stripYearSuffixIfSeparate_(ukurVal, thnVal));
+  if (nonUkurVal) bareKeys.push(stripYearSuffixIfSeparate_(nonUkurVal, thnVal));
+
+  return {
+    strictKeys: dedupKeys_(strictKeys),
+    bareKeys: dedupKeys_(bareKeys),
+    tahun: thnVal,
+  };
 }
 
-function buildRecordKeys_(rec, prevBerkas) {
-  var keys = [];
-  if (prevBerkas) keys.push(normKey_(prevBerkas));
-  if (rec.berkas) keys.push(normKey_(rec.berkas));
-  if (rec.noBerkas && rec.tahun) keys.push(normKey_(rec.noBerkas + '/' + rec.tahun));
-  if (rec.noBerkasUkur) keys.push(normKey_(rec.noBerkasUkur));
-  if (rec.nonUkur) keys.push(normKey_(rec.nonUkur));
-  return keys.filter(function (v, idx, arr) {
-    return Boolean(v) && arr.indexOf(v) === idx;
-  });
+function buildRecordKeys_(rec, prevOpts) {
+  var opts = typeof prevOpts === 'string' ? { prevBerkas: prevOpts } : (prevOpts || {});
+  var prevKeys = [];
+  var currKeys = [];
+  var bareKeys = [];
+
+  var prevThn = normKey_(opts.prevTahun || rec.tahun || '');
+  if (opts.prevBerkas) pushQualifiedKey_(prevKeys, opts.prevBerkas, prevThn);
+  if (opts.prevNoBerkas) pushQualifiedKey_(prevKeys, opts.prevNoBerkas, prevThn);
+  if (opts.prevNoBerkasUkur) pushQualifiedKey_(prevKeys, opts.prevNoBerkasUkur, prevThn);
+  if (opts.prevNonUkur) pushQualifiedKey_(prevKeys, opts.prevNonUkur, prevThn);
+
+  var currThn = normKey_(rec.tahun || '');
+  if (rec.berkas) pushQualifiedKey_(currKeys, rec.berkas, currThn);
+  if (rec.noBerkas) pushQualifiedKey_(currKeys, rec.noBerkas, currThn);
+  if (rec.noBerkasUkur) pushQualifiedKey_(currKeys, rec.noBerkasUkur, currThn);
+  if (rec.nonUkur) pushQualifiedKey_(currKeys, rec.nonUkur, currThn);
+
+  if (opts.prevNoBerkas) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(opts.prevNoBerkas, prevThn)));
+  if (opts.prevNoBerkasUkur) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(opts.prevNoBerkasUkur, prevThn)));
+  if (opts.prevNonUkur) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(opts.prevNonUkur, prevThn)));
+  if (rec.noBerkas) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(rec.noBerkas, currThn)));
+  if (rec.noBerkasUkur) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(rec.noBerkasUkur, currThn)));
+  if (rec.nonUkur) bareKeys.push(normKey_(stripYearSuffixIfSeparate_(rec.nonUkur, currThn)));
+
+  var dedupPrev = dedupKeys_(prevKeys);
+  var dedupCurr = dedupKeys_(currKeys);
+  return {
+    prevKeys: dedupPrev,
+    currKeys: dedupCurr,
+    allKeys: dedupKeys_(dedupPrev.concat(dedupCurr)),
+    bareKeys: dedupKeys_(bareKeys),
+    prevNama: normHeader_(opts.prevNama || ''),
+    prevTahun: prevThn,
+    currTahun: currThn,
+  };
 }
 
 function hasKeyOverlap_(rowKeys, targetKeys) {
@@ -289,14 +400,30 @@ function hasKeyOverlap_(rowKeys, targetKeys) {
   return false;
 }
 
-function findMatchingRowFast_(sheet, layout, rec, prevBerkas) {
-  var targetKeys = buildRecordKeys_(rec, prevBerkas);
+function findMatchingRowFast_(sheet, layout, rec, prevOpts, tz) {
+  var keysObj = buildRecordKeys_(rec, prevOpts);
   var colMap = layout.colMap;
-  if (targetKeys.length === 0 || layout.lastRow < layout.dataStartRow1) return -1;
+  if (layout.lastRow < layout.dataStartRow1) return -1;
+  if (keysObj.allKeys.length === 0 && !keysObj.prevNama) return -1;
 
   if (typeof rec.rowExcel === 'number' && rec.rowExcel >= layout.dataStartRow1 && rec.rowExcel <= layout.lastRow) {
     var singleRow = sheet.getRange(rec.rowExcel, 1, 1, layout.lastCol).getValues()[0];
-    if (hasKeyOverlap_(extractRowKeys_(singleRow, colMap), targetKeys)) {
+    var rowInfo = extractRowKeys_(singleRow, colMap, tz);
+    var fastTargets = keysObj.prevKeys.length > 0 ? keysObj.prevKeys : keysObj.currKeys;
+    if (hasKeyOverlap_(rowInfo.strictKeys, fastTargets)) {
+      return rec.rowExcel;
+    }
+    if (keysObj.prevKeys.length > 0 && keysObj.currKeys.length > 0 && hasKeyOverlap_(rowInfo.strictKeys, keysObj.currKeys)) {
+      // Tetap lanjut cek jika prevKeys ada di baris lain, kecuali memang hanya currKeys yang cocok
+    } else if (rowInfo.tahun === '' && hasKeyOverlap_(rowInfo.bareKeys, keysObj.bareKeys)) {
+      return rec.rowExcel;
+    } else if (
+      rowInfo.strictKeys.length === 0 &&
+      keysObj.prevNama &&
+      colMap.nama > 0 &&
+      normHeader_(getRowCell_(singleRow, colMap.nama)) === keysObj.prevNama &&
+      (!rowInfo.tahun || !keysObj.prevTahun || rowInfo.tahun === keysObj.prevTahun)
+    ) {
       return rec.rowExcel;
     }
   }
@@ -318,10 +445,33 @@ function findMatchingRowFast_(sheet, layout, rec, prevBerkas) {
     nonUkur: colMap.nonUkur > 0 ? colMap.nonUkur - minCol + 1 : -1,
   };
 
-  for (var i = sliceVals.length - 1; i >= 0; i--) {
-    var rKeys = extractRowKeys_(sliceVals[i], offsetColMap);
-    if (hasKeyOverlap_(rKeys, targetKeys)) {
-      return layout.dataStartRow1 + i;
+  var extractedRows = new Array(sliceVals.length);
+  var i;
+  for (i = 0; i < sliceVals.length; i++) {
+    extractedRows[i] = extractRowKeys_(sliceVals[i], offsetColMap, tz);
+  }
+
+  if (keysObj.prevKeys.length > 0) {
+    for (i = extractedRows.length - 1; i >= 0; i--) {
+      if (hasKeyOverlap_(extractedRows[i].strictKeys, keysObj.prevKeys)) {
+        return layout.dataStartRow1 + i;
+      }
+    }
+  }
+
+  if (keysObj.currKeys.length > 0) {
+    for (i = extractedRows.length - 1; i >= 0; i--) {
+      if (hasKeyOverlap_(extractedRows[i].strictKeys, keysObj.currKeys)) {
+        return layout.dataStartRow1 + i;
+      }
+    }
+  }
+
+  if (keysObj.bareKeys.length > 0) {
+    for (i = extractedRows.length - 1; i >= 0; i--) {
+      if (extractedRows[i].tahun === '' && hasKeyOverlap_(extractedRows[i].bareKeys, keysObj.bareKeys)) {
+        return layout.dataStartRow1 + i;
+      }
     }
   }
   return -1;
@@ -368,22 +518,37 @@ function buildFieldPairs_(rec, colMap, fieldsOnly) {
     return allowAll || fieldsOnly.indexOf(name) !== -1;
   }
 
+  var hasSeparateUkurAndTahun = colMap.noBerkas === -1 && colMap.noBerkasUkur > 0 && colMap.tahun > 0;
   var pairs = [];
   if (colMap.berkas > 0 && (allowed('berkas') || allowed('noBerkas') || allowed('tahun'))) {
-    pairs.push({ col: colMap.berkas, val: rec.berkas || '', isDate: false });
+    pairs.push({
+      col: colMap.berkas,
+      val: rec.berkas || '',
+      isDate: false,
+      onlyIfNonEmptyOnUpdate: hasSeparateUkurAndTahun,
+    });
   }
   if (colMap.noBerkas > 0 && colMap.tahun > 0) {
     if (allowed('noBerkas')) pairs.push({ col: colMap.noBerkas, val: rec.noBerkas || '', isDate: false });
     if (allowed('tahun')) pairs.push({ col: colMap.tahun, val: rec.tahun || '', isDate: false });
   } else if (colMap.noBerkas > 0 && (allowed('noBerkas') || allowed('tahun') || allowed('berkas'))) {
     pairs.push({ col: colMap.noBerkas, val: rec.berkas || '', isDate: false });
+  } else if (colMap.tahun > 0 && allowed('tahun')) {
+    pairs.push({ col: colMap.tahun, val: rec.tahun || '', isDate: false });
   }
-  if (allowed('noBerkasUkur') && colMap.noBerkasUkur > 0) {
-    var valUkur = rec.noBerkasUkur || ((colMap.noBerkas === -1 && colMap.berkas === -1 && !rec.nonUkur) ? (rec.berkas || '') : '');
+  if ((allowed('noBerkasUkur') || (colMap.noBerkas === -1 && allowed('noBerkas'))) && colMap.noBerkasUkur > 0) {
+    var valUkur = rec.noBerkasUkur || ((colMap.noBerkas === -1 && !rec.nonUkur) ? (rec.berkas || rec.noBerkas || '') : '');
+    if (colMap.tahun > 0 && colMap.noBerkas === -1) {
+      valUkur = stripYearSuffixIfSeparate_(valUkur, rec.tahun);
+    }
     pairs.push({ col: colMap.noBerkasUkur, val: valUkur, isDate: false });
   }
   if (allowed('nonUkur') && colMap.nonUkur > 0) {
-    pairs.push({ col: colMap.nonUkur, val: rec.nonUkur || '', isDate: false });
+    var valNonUkur = rec.nonUkur || '';
+    if (colMap.tahun > 0 && colMap.noBerkas === -1) {
+      valNonUkur = stripYearSuffixIfSeparate_(valNonUkur, rec.tahun);
+    }
+    pairs.push({ col: colMap.nonUkur, val: valNonUkur, isDate: false });
   }
   if (allowed('nama') && colMap.nama > 0) pairs.push({ col: colMap.nama, val: rec.nama || '', isDate: false });
   if (allowed('desa') && colMap.desa > 0) pairs.push({ col: colMap.desa, val: rec.desa || '', isDate: false });
@@ -496,6 +661,9 @@ function writePairsToSheetRow_(sheet, layout, row1, pairs, tz, skipFormulasStats
       continue;
     }
     existingVal = rowVals[colIdx0];
+    if (pair.onlyIfNonEmptyOnUpdate && String(existingVal == null ? '' : existingVal).trim() === '') {
+      continue;
+    }
     nextVal = pair.isDate
       ? parseIsoToCellValue_(pair.val, tz)
       : String(pair.val == null ? '' : pair.val);
@@ -515,7 +683,11 @@ function writePairsToSheetRow_(sheet, layout, row1, pairs, tz, skipFormulasStats
   }
 }
 
-function handleUpsertBerkas_(ss, body) {
+function handleUpdateBerkas_(ss, body) {
+  return handleUpsertBerkas_(ss, body, { allowInsert: false });
+}
+
+function handleUpsertBerkas_(ss, body, options) {
   var rec = body.record || {};
   var sheet = resolveTargetSheet_(ss, body.sheetName);
   var layout = detectOpnameLayout_(sheet);
@@ -523,8 +695,16 @@ function handleUpsertBerkas_(ss, body) {
     throw new Error('Header kolom OPNAME belum ditemukan pada sheet "' + sheet.getName() + '".');
   }
 
+  var allowInsert = (options && options.allowInsert === false) ? false : body.allowInsert !== false;
   var tz = ss.getSpreadsheetTimeZone() || 'Asia/Jakarta';
-  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, body.prevBerkas || '');
+  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, {
+    prevBerkas: body.prevBerkas || '',
+    prevNoBerkas: body.prevNoBerkas || '',
+    prevTahun: body.prevTahun || '',
+    prevNoBerkasUkur: body.prevNoBerkasUkur || '',
+    prevNonUkur: body.prevNonUkur || '',
+    prevNama: body.prevNama || '',
+  }, tz);
   var stats = { skippedFormulas: 0 };
 
   if (targetRow1 !== -1) {
@@ -535,6 +715,14 @@ function handleUpsertBerkas_(ss, body) {
       action: 'updated',
       rowExcel: targetRow1,
       skippedFormulas: stats.skippedFormulas,
+    };
+  }
+
+  if (!allowInsert) {
+    return {
+      ok: false,
+      action: 'not_found',
+      message: 'Baris berkas "' + (body.prevBerkas || rec.berkas || '') + '" tidak ditemukan di sheet "' + sheet.getName() + '". Edit tidak menambah baris baru; sinkronkan ulang data dari Google Sheets terlebih dahulu.',
     };
   }
 
@@ -558,7 +746,8 @@ function handleDeleteBerkas_(ss, body) {
     return { ok: true, action: 'noop' };
   }
 
-  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, '');
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Jakarta';
+  var targetRow1 = findMatchingRowFast_(sheet, layout, rec, '', tz);
   if (targetRow1 === -1) {
     return { ok: true, action: 'noop' };
   }
@@ -585,7 +774,7 @@ function valuesDifferForBulk_(oldVal, nextVal, isDate, tz) {
 }
 
 function extractRecordFromSheetRow_(rowArr, row1, colMap, tz) {
-  var bStr = String(getRowCell_(rowArr, colMap.berkas) || '').trim();
+  var bStr = String(formatMatrixCell_(getRowCell_(rowArr, colMap.berkas), tz) || '').trim();
   var noStr = String(getRowCell_(rowArr, colMap.noBerkas) || '').trim();
   var thnStr = String(getRowCell_(rowArr, colMap.tahun) || '').trim();
   var ukurStr = String(getRowCell_(rowArr, colMap.noBerkasUkur) || '').trim();
@@ -616,12 +805,39 @@ function extractRecordFromSheetRow_(rowArr, row1, colMap, tz) {
   };
 }
 
+function isLocalOnlyWebhookUrl_(url) {
+  return /^https?:\\/\\/(localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1\\])(?::\\d+)?(\\/|$)/i.test(
+    String(url || '').trim()
+  );
+}
+
+function collectWebhookUrls_() {
+  var candidates = [];
+  var i;
+  if (Array.isArray(CONFIG.SIMON_WEBHOOK_URLS)) {
+    for (i = 0; i < CONFIG.SIMON_WEBHOOK_URLS.length; i++) {
+      candidates.push(CONFIG.SIMON_WEBHOOK_URLS[i]);
+    }
+  }
+  if (CONFIG.SIMON_WEBHOOK_URL) {
+    candidates.push(CONFIG.SIMON_WEBHOOK_URL);
+  }
+
+  var out = [];
+  for (i = 0; i < candidates.length; i++) {
+    var u = String(candidates[i] == null ? '' : candidates[i]).trim();
+    if (!u || !/^https?:\\/\\//i.test(u)) continue;
+    if (isLocalOnlyWebhookUrl_(u)) continue;
+    if (out.indexOf(u) === -1) out.push(u);
+  }
+  return out;
+}
+
 // Installable trigger opsional: sinkronisasi otomatis Google Sheets -> SIMON SPP saat sheet diedit
 function onSimonSheetEdit(e) {
   try {
-    if (!CONFIG.SIMON_WEBHOOK_URL || !/^https?:\\/\\//i.test(CONFIG.SIMON_WEBHOOK_URL)) {
-      return;
-    }
+    var webhookUrls = collectWebhookUrls_();
+    if (webhookUrls.length === 0) return;
     if (!e || !e.range) return;
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -640,17 +856,25 @@ function onSimonSheetEdit(e) {
     var rec = extractRecordFromSheetRow_(rowArr, editedRow1, layout.colMap, tz);
     if (!rec.berkas || !rec.nama) return;
 
-    UrlFetchApp.fetch(CONFIG.SIMON_WEBHOOK_URL, {
-      method: 'post',
-      contentType: 'application/json',
-      muteHttpExceptions: true,
-      payload: JSON.stringify({
-        token: CONFIG.BRIDGE_TOKEN,
-        action: 'upsert_row',
-        rowExcel: editedRow1,
-        record: rec,
-      }),
+    var payloadStr = JSON.stringify({
+      token: CONFIG.BRIDGE_TOKEN,
+      action: 'upsert_row',
+      rowExcel: editedRow1,
+      record: rec,
     });
+
+    for (var w = 0; w < webhookUrls.length; w++) {
+      try {
+        UrlFetchApp.fetch(webhookUrls[w], {
+          method: 'post',
+          contentType: 'application/json',
+          muteHttpExceptions: true,
+          payload: payloadStr,
+        });
+      } catch (fetchErr) {
+        // Lanjut kirim ke URL webhook lain jika salah satu server gagal/offline
+      }
+    }
   } catch (err) {
     // Jangan ganggu pengguna Google Sheets jika server sementara offline
   }

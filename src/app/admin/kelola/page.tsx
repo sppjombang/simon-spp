@@ -682,6 +682,7 @@ function KelolaContent() {
         editingBerkasId={editingBerkasId}
         daftarBerkas={daftarBerkas}
         aturanCtx={aturanCtx}
+        opsiPosisi={dlPosisi}
         onTutup={() => {
           tutupDatePicker();
           setFormModalOpen(false);
@@ -720,11 +721,6 @@ function KelolaContent() {
       </datalist>
       <datalist id="dl-nama-pg">
         {dlNamaPG.map((v) => (
-          <option key={v} value={v} />
-        ))}
-      </datalist>
-      <datalist id="dl-posisi">
-        {dlPosisi.map((v) => (
           <option key={v} value={v} />
         ))}
       </datalist>

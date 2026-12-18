@@ -11,7 +11,7 @@ import {
   applySheetSyncMeta,
   isTwoWayAutoPushEnabled,
   syncDeleteBerkasFromSheets,
-  syncUpsertBerkasToSheets,
+  syncUpdateBerkasToSheets,
 } from '@/lib/google-sheets-bridge';
 import {
   deleteSingleBerkas,
@@ -74,12 +74,22 @@ export async function PATCH(
         keterangan: String(payload.keterangan || '').trim(),
       };
     } else {
+      const nextNoBerkas = String(payload.noBerkas ?? existing.noBerkas);
+      const nextTahun = String(payload.tahun ?? existing.tahun);
+      const rawNoBerkasUkur = String(payload.noBerkasUkur ?? existing.noBerkasUkur);
+      const nextNoBerkasUkur =
+        existing.noBerkasUkur === existing.berkas &&
+        rawNoBerkasUkur === existing.noBerkasUkur &&
+        (nextNoBerkas !== existing.noBerkas || nextTahun !== existing.tahun)
+          ? `${nextNoBerkas}/${nextTahun}`
+          : rawNoBerkasUkur;
+
       updated = evaluasiBerkasDenganAturan(
         {
           ...existing,
-          noBerkas: String(payload.noBerkas ?? existing.noBerkas),
-          tahun: String(payload.tahun ?? existing.tahun),
-          noBerkasUkur: String(payload.noBerkasUkur ?? existing.noBerkasUkur),
+          noBerkas: nextNoBerkas,
+          tahun: nextTahun,
+          noBerkasUkur: nextNoBerkasUkur,
           nonUkur: String(payload.nonUkur ?? existing.nonUkur),
           nama: String(payload.nama ?? existing.nama),
           desa: String(payload.desa ?? existing.desa),
@@ -184,8 +194,13 @@ export async function PATCH(
       }
 
       if (!fields || fields.length > 0) {
-        sheetSync = await syncUpsertBerkasToSheets(state.config.googleSheet, updated, {
+        sheetSync = await syncUpdateBerkasToSheets(state.config.googleSheet, updated, {
           prevBerkas: existing.berkas,
+          prevNoBerkas: existing.noBerkas,
+          prevTahun: existing.tahun,
+          prevNoBerkasUkur: existing.noBerkasUkur,
+          prevNonUkur: existing.nonUkur,
+          prevNama: existing.nama,
           fields,
         });
         const nextGsCfg = applySheetSyncMeta(
@@ -197,9 +212,12 @@ export async function PATCH(
           ...nextConfigBase,
           googleSheet: nextGsCfg,
         };
-        const rowExcelBaru =
-          sheetSync.ok && typeof sheetSync.rowExcel === 'number' && !updated.rowExcel;
-        if (rowExcelBaru) {
+        const rowExcelBerubah =
+          sheetSync.ok &&
+          sheetSync.action === 'updated' &&
+          typeof sheetSync.rowExcel === 'number' &&
+          sheetSync.rowExcel !== updated.rowExcel;
+        if (rowExcelBerubah) {
           finalUpdated = { ...updated, rowExcel: sheetSync.rowExcel };
           const syncedList = nextList.map((b, i) => (i === idx ? finalUpdated : b));
           await upsertSingleBerkas(finalUpdated, {

@@ -238,7 +238,7 @@ export interface LaporanTemuanSync {
 export interface SheetSyncStatusResult {
   attempted: boolean;
   ok: boolean;
-  action?: 'inserted' | 'updated' | 'deleted' | 'noop';
+  action?: 'inserted' | 'updated' | 'deleted' | 'noop' | 'not_found';
   rowExcel?: number;
   message?: string;
 }
