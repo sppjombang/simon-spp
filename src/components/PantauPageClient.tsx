@@ -57,6 +57,20 @@ const EMPTY_STATS: StatistikData = {
   tidakDiUnggahan: 0,
 };
 
+interface CachedPantauOpsi {
+  opsiKecamatan: string[];
+  opsiDesa: string[];
+  opsiPermohonan: string[];
+  opsiPetugas: string[];
+  opsiNamaPU: [string, number][];
+  jumlahTanpaPU: number;
+  opsiNamaPG: [string, number][];
+  jumlahTanpaPG: number;
+  opsiTahunPosisi: number[];
+}
+
+const pantauOpsiAllCache = new WeakMap<BerkasRecord[], CachedPantauOpsi>();
+
 function normalisasiStatusParam(raw: string | null): string {
   if (!raw) return 'ALL';
   return raw === 'Proses SPP' ? 'Diproses SPP' : raw;
@@ -352,6 +366,11 @@ function PantauContent({ apiBase }: { apiBase: string }) {
     jumlahTanpaPG,
     opsiTahunPosisi,
   } = useMemo(() => {
+    if (kecamatan === 'ALL') {
+      const cachedOpsi = pantauOpsiAllCache.get(daftarBerkas);
+      if (cachedOpsi) return cachedOpsi;
+    }
+
     const setKec = new Set<string>();
     const setDesa = new Set<string>();
     const setPerm = new Set<string>();
@@ -392,7 +411,7 @@ function PantauContent({ apiBase }: { apiBase: string }) {
         .filter((v) => v && v !== '-')
         .sort((a, b) => a.localeCompare(b, 'id'));
 
-    return {
+    const computed: CachedPantauOpsi = {
       opsiKecamatan: sortId(setKec),
       opsiDesa: sortId(setDesa),
       opsiPermohonan: sortId(setPerm),
@@ -403,6 +422,10 @@ function PantauContent({ apiBase }: { apiBase: string }) {
       jumlahTanpaPG: tanpaPG,
       opsiTahunPosisi: Array.from(setThn).sort((a, b) => a - b),
     };
+    if (kecamatan === 'ALL') {
+      pantauOpsiAllCache.set(daftarBerkas, computed);
+    }
+    return computed;
   }, [daftarBerkas, kecamatan]);
 
   const ringkasanKorsub = useMemo(
@@ -412,6 +435,25 @@ function PantauContent({ apiBase }: { apiBase: string }) {
 
   const filterDataPantau = useCallback(() => {
     const q = kataKunci.trim().toLowerCase();
+    if (
+      !q &&
+      !kartuKpiAktif &&
+      !irisanDonatAktif &&
+      statusFilter === 'ALL' &&
+      kecamatan === 'ALL' &&
+      desaFilter === 'ALL' &&
+      permohonan === 'ALL' &&
+      petugas === 'ALL' &&
+      namaPUFilter === 'ALL' &&
+      namaPGFilter === 'ALL' &&
+      verifikasiKorsubFilter === 'ALL' &&
+      !periodeBulanDari &&
+      !periodeBulanSampai &&
+      !bulanPosisiFilter &&
+      kondisiKhusus === 'ALL'
+    ) {
+      return daftarBerkas;
+    }
     return daftarBerkas.filter((b) => {
       const nomorGabung = `${b.noBerkas}/${b.tahun}`.toLowerCase();
       const cocokCari =

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -23,6 +23,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 interface ViewTransitionLike {
   ready: Promise<void>;
+  finished?: Promise<void>;
 }
 
 type DocumentWithViewTransition = Document & {
@@ -44,6 +45,7 @@ function applyDomTheme(next: ThemeMode) {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>('light');
   const [mounted, setMounted] = useState(false);
+  const transitionSeqRef = useRef(0);
 
   useEffect(() => {
     let initial: ThemeMode = 'light';
@@ -92,7 +94,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
       if (doc?.startViewTransition && origin && !prefersReducedMotion) {
         try {
+          const root = document.documentElement;
+          const seq = ++transitionSeqRef.current;
+          const cleanupTransition = () => {
+            if (transitionSeqRef.current === seq) {
+              root.classList.remove('theme-view-transitioning');
+            }
+          };
+
           const transition = doc.startViewTransition(() => {
+            root.classList.add('theme-view-transitioning');
             applyDomTheme(next);
             setThemeState(next);
           });
@@ -121,9 +132,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
             })
             .catch(() => {
               // Fallback diam jika animasi view-transition dibatalkan
+              cleanupTransition();
             });
+
+          if (transition.finished) {
+            transition.finished.finally(cleanupTransition);
+          } else {
+            window.setTimeout(cleanupTransition, 550);
+          }
           return;
         } catch {
+          document.documentElement.classList.remove('theme-view-transitioning');
           // Fallback ke perubahan langsung
         }
       }

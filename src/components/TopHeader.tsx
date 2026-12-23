@@ -1,8 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import SimonLogoMark from '@/components/SimonLogoMark';
+import { useTheme } from '@/components/ThemeProvider';
 import ThemeToggleButton from '@/components/ThemeToggleButton';
+import {
+  LiquidNavbar,
+  NimbusIcons,
+  type LiquidNavItem,
+} from '@/components/ui/liquid-glass-navbar';
 import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
 import type {
   HalamanAktif,
@@ -79,7 +85,16 @@ export default function TopHeader({
   onKeluarSesi,
 }: TopHeaderProps) {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [pendingNav, setPendingNav] = useState<{
+    from: HalamanAktif;
+    to: HalamanAktif;
+  } | null>(null);
   const adminMenuRef = useRef<HTMLDivElement>(null);
+  const navTimerRef = useRef<number | null>(null);
+  const { isDark } = useTheme();
+
+  const effectiveHalaman =
+    pendingNav && pendingNav.from === halamanAktif ? pendingNav.to : halamanAktif;
 
   const totalAnomali = stats.ganda + stats.janggal + stats.tidakDiUnggahan;
   const ringkasanSync = hitungRingkasanTemuanSync(laporanSync);
@@ -105,13 +120,150 @@ export default function TopHeader({
   ];
 
   const adalahAdmin = peran === 'ADMIN';
-  const navBaseItems: { id: HalamanAktif; label: string; shortLabel?: string }[] = [
-    { id: 'beranda', label: 'Beranda' },
-    { id: 'pantau', label: 'Pantau Berkas' },
-    { id: 'rekap', label: 'Rekap & Tunggakan', shortLabel: 'Rekap' },
-    { id: 'grafik', label: 'Grafik & Tren' },
-  ];
-  const activeDropdownItem = ADMIN_DROPDOWN_ITEMS.find((item) => item.id === halamanAktif);
+  const activeDropdownItem = ADMIN_DROPDOWN_ITEMS.find((item) => item.id === effectiveHalaman);
+
+  const liquidNavItems = useMemo<LiquidNavItem[]>(() => {
+    const base: LiquidNavItem[] = [
+      {
+        id: 'top-nav-beranda',
+        label: 'Beranda',
+        icon: NimbusIcons.home,
+        fx: 'glow',
+      },
+      {
+        id: 'top-nav-pantau',
+        label: 'Pantau Berkas',
+        shortLabel: adalahAdmin ? 'Pantau' : undefined,
+        icon: NimbusIcons.folderSearch,
+        fx: 'drop',
+      },
+      {
+        id: 'top-nav-rekap',
+        label: 'Rekap & Tunggakan',
+        shortLabel: 'Rekap',
+        icon: NimbusIcons.rekap,
+        fx: 'wave',
+      },
+      {
+        id: 'top-nav-grafik',
+        label: 'Grafik & Tren',
+        shortLabel: adalahAdmin ? 'Grafik' : undefined,
+        icon: NimbusIcons.trend,
+        fx: 'spin',
+      },
+    ];
+
+    if (!adalahAdmin) return base;
+
+    return [
+      ...base,
+      {
+        id: 'top-nav-kelola',
+        label: 'Kelola Berkas',
+        shortLabel: 'Kelola',
+        icon: NimbusIcons.manage,
+        fx: 'pop',
+      },
+      {
+        id: 'top-nav-admin-menu',
+        label: activeDropdownItem ? activeDropdownItem.shortLabel : 'Menu Admin',
+        icon: NimbusIcons.sliders,
+        fx: 'spin',
+        allowReselect: true,
+        ariaExpanded: adminMenuOpen,
+        ariaHasPopup: 'menu',
+        trailing: (
+          <svg
+            className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+              adminMenuOpen ? 'rotate-180' : ''
+            }`}
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+          </svg>
+        ),
+      },
+    ];
+  }, [adalahAdmin, activeDropdownItem, adminMenuOpen]);
+
+  const activeLiquidIndex = useMemo(() => {
+    if (adalahAdmin && adminMenuOpen) return 5;
+    if (effectiveHalaman === 'beranda') return 0;
+    if (effectiveHalaman === 'pantau') return 1;
+    if (effectiveHalaman === 'rekap') return 2;
+    if (effectiveHalaman === 'grafik') return 3;
+    if (adalahAdmin && effectiveHalaman === 'kelola') return 4;
+    if (adalahAdmin && activeDropdownItem) return 5;
+    return 0;
+  }, [adalahAdmin, adminMenuOpen, effectiveHalaman, activeDropdownItem]);
+
+  const navigateWithLiquidLead = (target: HalamanAktif, onNavigate?: () => void) => {
+    setAdminMenuOpen(false);
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    if (target === halamanAktif) {
+      setPendingNav(null);
+      return;
+    }
+    const trigger = onNavigate ?? (() => onPindahHalaman(target));
+    const reducedMotion = Boolean(
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    );
+    if (reducedMotion) {
+      setPendingNav(null);
+      trigger();
+      return;
+    }
+    setPendingNav({ from: halamanAktif, to: target });
+    // Biarkan tetesan air meluncur mulus melintasi pil (~180ms) sebelum DOM halaman baru di-mount
+    navTimerRef.current = window.setTimeout(() => {
+      navTimerRef.current = null;
+      trigger();
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleLiquidNavChange = (index: number) => {
+    if (index === 0) {
+      navigateWithLiquidLead('beranda');
+      return;
+    }
+    if (index === 1) {
+      navigateWithLiquidLead('pantau');
+      return;
+    }
+    if (index === 2) {
+      navigateWithLiquidLead('rekap');
+      return;
+    }
+    if (index === 3) {
+      navigateWithLiquidLead('grafik');
+      return;
+    }
+    if (adalahAdmin && index === 4) {
+      navigateWithLiquidLead('kelola');
+      return;
+    }
+    if (adalahAdmin && index === 5) {
+      if (!adminMenuOpen && anomaliOpen) {
+        onToggleAnomali();
+      }
+      setAdminMenuOpen((prev) => !prev);
+    }
+  };
 
   useEffect(() => {
     setAdminMenuOpen(false);
@@ -142,13 +294,8 @@ export default function TopHeader({
     };
   }, []);
 
-  const navBtnClass = (aktif: boolean) =>
-    aktif
-      ? 'px-2.5 py-1.5 rounded-lg 2xl:rounded-xl text-[11.5px] 2xl:text-[12px] font-bold bg-white dark:bg-[#1E2B48] text-brand-blue dark:text-sky-300 shadow-xs transition-smooth whitespace-nowrap'
-      : 'px-2.5 py-1.5 rounded-lg 2xl:rounded-xl text-[11.5px] 2xl:text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5 transition-smooth whitespace-nowrap';
-
   return (
-    <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#0B1121]/90 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
+    <header className="sticky top-0 z-30 bg-white/85 dark:bg-[#0B1121]/85 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
       <div className="max-w-[1380px] mx-auto px-2.5 sm:px-5 xl:px-6 min-h-[64px] sm:min-h-[70px] py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 xl:gap-3">
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 xl:flex-initial xl:shrink-0">
           <button
@@ -170,7 +317,7 @@ export default function TopHeader({
 
           <button
             type="button"
-            onClick={onKembaliKeUtama}
+            onClick={() => navigateWithLiquidLead('beranda', onKembaliKeUtama)}
             title="Kembali ke Halaman Utama SIMON SPP"
             className="flex items-center gap-2 sm:gap-2.5 text-left group min-w-0 max-w-full xl:shrink-0"
           >
@@ -203,122 +350,63 @@ export default function TopHeader({
           </button>
         </div>
 
-        <nav
-          id="landing-top-nav"
-          aria-label="Navigasi Portal SIMON SPP"
-          className="hidden xl:flex items-center gap-0.5 2xl:gap-1 p-1 rounded-xl 2xl:rounded-2xl bg-[#F4F7FB] dark:bg-[#131B31] border border-slate-200/70 dark:border-slate-700/60 shrink-0"
-        >
-          {navBaseItems.map((item) => {
-            const aktif = halamanAktif === item.id;
-            return (
-              <button
-                key={item.id}
-                id={`top-nav-${item.id}`}
-                type="button"
-                onClick={() => onPindahHalaman(item.id)}
-                className={navBtnClass(aktif)}
-              >
-                {item.shortLabel ? (
-                  <>
-                    <span className="2xl:hidden">{item.shortLabel}</span>
-                    <span className="hidden 2xl:inline">{item.label}</span>
-                  </>
-                ) : (
-                  item.label
-                )}
-              </button>
-            );
-          })}
+        <div className="hidden xl:flex items-center relative shrink-0" ref={adminMenuRef}>
+          <LiquidNavbar
+            id="landing-top-nav"
+            ariaLabel="Navigasi Portal SIMON SPP"
+            items={liquidNavItems}
+            active={activeLiquidIndex}
+            onChange={handleLiquidNavChange}
+            tone={isDark ? 'dark' : 'light'}
+            compact={false}
+            sound={false}
+          />
 
-          {adalahAdmin && (
-            <>
-              <button
-                id="top-nav-kelola"
-                type="button"
-                onClick={() => onPindahHalaman('kelola')}
-                className={navBtnClass(halamanAktif === 'kelola')}
-              >
-                Kelola Berkas
-              </button>
-
-              <div className="relative" ref={adminMenuRef}>
-                <button
-                  id="top-nav-admin-menu"
-                  type="button"
-                  aria-expanded={adminMenuOpen}
-                  aria-haspopup="menu"
-                  onClick={() => {
-                    if (!adminMenuOpen && anomaliOpen) {
-                      onToggleAnomali();
-                    }
-                    setAdminMenuOpen((prev) => !prev);
-                  }}
-                  className={`${navBtnClass(
-                    Boolean(activeDropdownItem || adminMenuOpen)
-                  )} inline-flex items-center gap-1`}
-                >
-                  <span>{activeDropdownItem ? activeDropdownItem.shortLabel : 'Menu Admin'}</span>
-                  <svg
-                    className={`w-3 h-3 transition-transform duration-200 ${
-                      adminMenuOpen ? 'rotate-180' : ''
-                    }`}
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                  >
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                  </svg>
-                </button>
-
-                {adminMenuOpen && (
-                  <div
-                    id="admin-nav-popover"
-                    role="menu"
-                    className="absolute right-0 top-[46px] w-64 bg-white dark:bg-[#131C33] rounded-2xl shadow-xl border border-slate-100 dark:border-slate-700/70 p-2 z-50"
-                  >
-                    <div className="px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                        Pengaturan &amp; Data Admin
-                      </span>
-                    </div>
-                    <div className="space-y-0.5">
-                      {ADMIN_DROPDOWN_ITEMS.map((item) => {
-                        const aktif = halamanAktif === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            id={`top-nav-admin-${item.id}`}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setAdminMenuOpen(false);
-                              onPindahHalaman(item.id);
-                            }}
-                            className={`w-full text-left px-3 py-2 rounded-xl transition-smooth ${
-                              aktif
-                                ? 'bg-blue-50/80 dark:bg-blue-500/15 text-brand-blue dark:text-sky-300'
-                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5'
-                            }`}
-                          >
-                            <p className="text-[12.5px] font-semibold leading-snug">{item.label}</p>
-                            <p
-                              className={`text-[11px] mt-0.5 leading-snug ${
-                                aktif ? 'text-brand-blue/75 dark:text-sky-300/80' : 'text-slate-400'
-                              }`}
-                            >
-                              {item.desc}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
+          {adalahAdmin && adminMenuOpen && (
+            <div
+              id="admin-nav-popover"
+              role="menu"
+              className="absolute right-0 top-[calc(100%+10px)] w-64 bg-white/95 dark:bg-[#131C33]/95 backdrop-blur-xl rounded-2xl shadow-xl border border-slate-100 dark:border-slate-700/70 p-2 z-50"
+            >
+              <div className="px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                  Pengaturan &amp; Data Admin
+                </span>
               </div>
-            </>
+              <div className="space-y-0.5">
+                {ADMIN_DROPDOWN_ITEMS.map((item) => {
+                  const aktif = halamanAktif === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`top-nav-admin-${item.id}`}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAdminMenuOpen(false);
+                        onPindahHalaman(item.id);
+                      }}
+                      className={`w-full text-left px-3 py-2 rounded-xl transition-smooth ${
+                        aktif
+                          ? 'bg-blue-50/80 dark:bg-blue-500/15 text-brand-blue dark:text-sky-300'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <p className="text-[12.5px] font-semibold leading-snug">{item.label}</p>
+                      <p
+                        className={`text-[11px] mt-0.5 leading-snug ${
+                          aktif ? 'text-brand-blue/75 dark:text-sky-300/80' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
-        </nav>
+        </div>
 
         <div id="top-right-actions" className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
           <div className="relative">

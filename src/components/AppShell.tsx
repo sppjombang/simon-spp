@@ -2,6 +2,7 @@
 
 import React, {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -162,17 +163,32 @@ export default function AppShell({
     ) {
       metaWriteSeqRef.current += 1;
     }
-    setMeta((prev) => ({
-      ...nextMeta,
-      laporanSyncTerakhir:
+    setMeta((prev) => {
+      const nextLaporan =
         nextMeta.laporanSyncTerakhir !== undefined
           ? nextMeta.laporanSyncTerakhir
-          : prev.laporanSyncTerakhir,
-      googleSheetAutoSync:
+          : prev.laporanSyncTerakhir;
+      const nextAutoSync =
         nextMeta.googleSheetAutoSync !== undefined
           ? nextMeta.googleSheetAutoSync
-          : prev.googleSheetAutoSync,
-    }));
+          : prev.googleSheetAutoSync;
+
+      if (
+        prev.jumlahBerkas === nextMeta.jumlahBerkas &&
+        prev.stats === nextMeta.stats &&
+        prev.versiAktifObj === nextMeta.versiAktifObj &&
+        prev.laporanSyncTerakhir === nextLaporan &&
+        prev.googleSheetAutoSync === nextAutoSync
+      ) {
+        return prev;
+      }
+
+      return {
+        ...nextMeta,
+        laporanSyncTerakhir: nextLaporan,
+        googleSheetAutoSync: nextAutoSync,
+      };
+    });
   }, []);
 
   useEffect(() => {
@@ -248,6 +264,16 @@ export default function AppShell({
     tambahBerkasHandlerRef.current = fn;
   }, []);
 
+  useEffect(() => {
+    const routes =
+      peran === 'ADMIN'
+        ? ['/admin/beranda', '/admin/pantau', '/admin/rekap', '/admin/grafik', '/admin/kelola']
+        : ['/', '/pantau', '/rekap', '/grafik'];
+    routes.forEach((route) => {
+      router.prefetch(route);
+    });
+  }, [peran, router]);
+
   const navigateTo = useCallback(
     (halaman: HalamanAktif, query?: string) => {
       if (
@@ -271,8 +297,11 @@ export default function AppShell({
           halaman === 'grafik')
           ? `/admin/${halaman}`
           : ROUTE_MAP[halaman] || '/';
-      router.push(query ? `${base}?${query}` : base);
+      const targetUrl = query ? `${base}?${query}` : base;
       setMobileSidebarOpen(false);
+      startTransition(() => {
+        router.push(targetUrl);
+      });
     },
     [peran, router, showToast]
   );
