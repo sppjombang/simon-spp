@@ -174,8 +174,9 @@ export default function AdminUnggahPage() {
     info: PratinjauImport,
     modeImpor: ModeImpor
   ) => {
-    const sumberData =
-      modeImpor === 'GANTI_PENUH' ? info.hasilBerkasBaruOnly : info.hasilBerkas;
+    const sumberData = (
+      modeImpor === 'GANTI_PENUH' ? info.hasilBerkasBaruOnly : info.hasilBerkas
+    ).map((b) => (b.tahapan && b.tahapan.length > 0 ? { ...b, tahapan: [] } : b));
     const res = await fetch('/api/admin/unggah', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

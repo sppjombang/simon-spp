@@ -1,7 +1,9 @@
+const CONFIGURED_APP_URL = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+
 export const DEFAULT_SIMON_WEBHOOK_URLS = [
-  'https://simonspp-kantahjombang.vercel.app/api/webhooks/sheets',
-  'https://simon-spp.kantahjombang.workers.dev/api/webhooks/sheets',
-  'http://localhost:3000/api/webhooks/sheets',
+  CONFIGURED_APP_URL
+    ? `${CONFIGURED_APP_URL}/api/webhooks/sheets`
+    : 'https://simonspp-kantahjombang.vercel.app/api/webhooks/sheets',
 ] as const;
 
 /**
@@ -863,11 +865,28 @@ function onSimonSheetEdit(e) {
       record: rec,
     });
 
+    var tsSec = String(Math.floor(Date.now() / 1000));
+    var sigBytes = Utilities.computeHmacSha256Signature(
+      tsSec + '.' + payloadStr,
+      CONFIG.BRIDGE_TOKEN,
+      Utilities.Charset.UTF_8
+    );
+    var sigHex = sigBytes
+      .map(function (b) {
+        var v = b < 0 ? b + 256 : b;
+        return (v < 16 ? '0' : '') + v.toString(16);
+      })
+      .join('');
+
     for (var w = 0; w < webhookUrls.length; w++) {
       try {
         UrlFetchApp.fetch(webhookUrls[w], {
           method: 'post',
           contentType: 'application/json',
+          headers: {
+            'X-Simon-Timestamp': tsSec,
+            'X-Simon-Signature': 'sha256=' + sigHex,
+          },
           muteHttpExceptions: true,
           payload: payloadStr,
         });

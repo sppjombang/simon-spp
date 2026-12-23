@@ -1,23 +1,37 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { jalankanAutoSyncGoogleSheets } from '@/lib/google-sheets-auto-sync';
+import { createRequestId, safeApiError } from '@/lib/logger';
 import { buildShellMeta, loadServerState, saveConfigOnly } from '@/lib/server-store';
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
-  const state = await loadServerState({ includeSnapshots: false });
-  return NextResponse.json(
-    {
-      ok: true,
-      shellMeta: buildShellMeta(state),
-    },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
+  try {
+    const state = await loadServerState({ includeSnapshots: false });
+    return NextResponse.json(
+      {
+        ok: true,
+        shellMeta: buildShellMeta(state),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets/sync',
+      method: 'GET',
+      requestId,
+      fallbackMessage: 'Gagal memuat status sinkronisasi Google Sheets.',
+    });
+  }
 }
 
 export async function POST(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
@@ -34,6 +48,7 @@ export async function POST(request: Request) {
     if (!result.ok) {
       return NextResponse.json(result, {
         status: result.reason === 'unconfigured' ? 400 : 502,
+        headers: { 'Cache-Control': 'no-store' },
       });
     }
 
@@ -41,20 +56,17 @@ export async function POST(request: Request) {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Gagal menjalankan sinkronisasi Google Spreadsheets.',
-      },
-      { status: 500 }
-    );
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets/sync',
+      method: 'POST',
+      requestId,
+      fallbackMessage: 'Gagal menjalankan sinkronisasi Google Spreadsheets.',
+    });
   }
 }
 
 export async function PATCH(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
@@ -65,10 +77,13 @@ export async function PATCH(request: Request) {
     const state = await loadServerState({ includeSnapshots: false });
     const prevLaporan = state.config.laporanSyncTerakhir;
     if (!prevLaporan) {
-      return NextResponse.json({
-        ok: true,
-        shellMeta: buildShellMeta(state),
-      });
+      return NextResponse.json(
+        {
+          ok: true,
+          shellMeta: buildShellMeta(state),
+        },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const nextConfig = {
@@ -88,13 +103,11 @@ export async function PATCH(request: Request) {
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          err instanceof Error ? err.message : 'Gagal memperbarui status tinjauan sync.',
-      },
-      { status: 500 }
-    );
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets/sync',
+      method: 'PATCH',
+      requestId,
+      fallbackMessage: 'Gagal memperbarui status tinjauan sync.',
+    });
   }
 }

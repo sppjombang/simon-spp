@@ -4,70 +4,98 @@ import {
   buildSessionCookieOptions,
   checkLoginRateLimit,
   createSessionToken,
+  extractClientIp,
   isSameOriginRequest,
   resetLoginRateLimit,
   verifyAdminCredentials,
 } from '@/lib/auth';
+import { createRequestId, logInfo, logWarn, safeApiError } from '@/lib/logger';
+import { logBerkasAudit } from '@/lib/server-store';
+import { loginBodySchema, parseJsonWithLimit } from '@/lib/validation';
 
 export async function POST(request: Request) {
+  const requestId = createRequestId();
   if (!isSameOriginRequest(request)) {
     return NextResponse.json(
       { ok: false, message: 'Origin permintaan tidak diizinkan.' },
-      { status: 403 }
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 
-  const ip =
-    request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    request.headers.get('x-real-ip') ||
-    'local';
-
-  const rate = checkLoginRateLimit(ip);
+  const ip = extractClientIp(request);
+  const rate = await checkLoginRateLimit(ip);
   if (!rate.allowed) {
+    logWarn('auth.login_rate_limited', { requestId, ip, retryAfterSec: rate.retryAfterSec });
     return NextResponse.json(
       {
         ok: false,
         message: `Terlalu banyak percobaan login. Coba lagi dalam ${rate.retryAfterSec} detik.`,
       },
-      { status: 429 }
+      {
+        status: 429,
+        headers: {
+          'Cache-Control': 'no-store',
+          'Retry-After': String(rate.retryAfterSec),
+        },
+      }
     );
   }
 
   try {
-    const body = (await request.json()) as {
-      username?: string;
-      pin?: string;
-      password?: string;
-    };
-    const username = String(body.username || '').trim().toLowerCase();
-    const secret = String(body.pin ?? body.password ?? '').trim();
+    const { data } = await parseJsonWithLimit(request, loginBodySchema, {
+      maxBytes: 16 * 1024,
+      invalidMessage: 'Permintaan login tidak valid.',
+    });
+    const username = data.username.trim().toLowerCase();
+    const secret = String(data.pin ?? data.password ?? '').trim();
 
     if (!(await verifyAdminCredentials(username, secret))) {
+      logWarn('auth.login_failed', { requestId, ip, username });
+      await logBerkasAudit({
+        berkasId: 'AUTH',
+        diubahOleh: username || 'unknown',
+        peran: 'SYSTEM',
+        keterangan: `Percobaan login Admin gagal dari IP ${ip}`,
+      });
       return NextResponse.json(
         {
           ok: false,
           message: 'Username atau password salah.',
         },
-        { status: 401 }
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
-    resetLoginRateLimit(ip);
-    const token = await createSessionToken(username);
+    await resetLoginRateLimit(ip);
+    const token = await createSessionToken(username, {
+      ipAddress: ip,
+      userAgent: request.headers.get('user-agent') || '',
+    });
     const adminInfo = AKUN_PERAN.ADMIN;
 
-    const response = NextResponse.json({
-      ok: true,
-      peran: 'ADMIN' as const,
-      user: {
-        username,
-        nama: adminInfo.nama,
-        inisial: adminInfo.inisial,
-        label: adminInfo.label,
-        warnaDot: adminInfo.warnaDot,
-        deskripsi: adminInfo.deskripsi,
-      },
+    logInfo('auth.login_success', { requestId, ip, username });
+    await logBerkasAudit({
+      berkasId: 'AUTH',
+      diubahOleh: username,
+      peran: 'ADMIN',
+      keterangan: `Login Admin SPP berhasil dari IP ${ip}`,
     });
+
+    const response = NextResponse.json(
+      {
+        ok: true,
+        peran: 'ADMIN' as const,
+        user: {
+          username,
+          nama: adminInfo.nama,
+          inisial: adminInfo.inisial,
+          label: adminInfo.label,
+          warnaDot: adminInfo.warnaDot,
+          deskripsi: adminInfo.deskripsi,
+        },
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
 
     response.cookies.set({
       ...buildSessionCookieOptions(),
@@ -75,10 +103,13 @@ export async function POST(request: Request) {
     });
 
     return response;
-  } catch {
-    return NextResponse.json(
-      { ok: false, message: 'Permintaan login tidak valid.' },
-      { status: 400 }
-    );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/auth/login',
+      method: 'POST',
+      requestId,
+      fallbackMessage: 'Permintaan login tidak valid.',
+      status: 400,
+    });
   }
 }

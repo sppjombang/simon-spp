@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import {
@@ -9,86 +10,94 @@ import {
   isTwoWayAutoPushEnabled,
   syncUpsertBerkasToSheets,
 } from '@/lib/google-sheets-bridge';
+import { createRequestId, logInfo, safeApiError } from '@/lib/logger';
 import {
   getCachedRingkasBerkas,
   getCachedStats,
+  getConfigOnly,
   getVersiAktifMeta,
   loadServerState,
   logBerkasAudit,
-  saveConfigOnly,
+  updateSyncRuntimeMeta,
   upsertSingleBerkas,
 } from '@/lib/server-store';
+import { createBerkasSchema, parseJsonWithLimit } from '@/lib/validation';
 import type { SheetSyncStatusResult } from '@/types/simon';
 
 export async function GET(request: Request) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) return auth.response;
-
-  const state = await loadServerState({ includeSnapshots: false });
-  const daftarBerkas = getCachedRingkasBerkas(state);
-  const stats = getCachedStats(state);
-  const versiAktifObj = getVersiAktifMeta(
-    state.riwayatUnggahan,
-    state.config.versiUnggahanAktif
-  );
-
-  return NextResponse.json(
-    {
-      daftarBerkas,
-      tabelPemetaanStatus: state.config.tabelPemetaanStatus,
-      tabelNamaPetugas: state.config.tabelNamaPetugas,
-      petugasDikenal: state.config.petugasDikenal,
-      stats,
-      versiAktifObj,
-    },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
-}
-
-export async function POST(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const payload = (await request.json()) as Record<string, unknown>;
-    const noBerkas = String(payload.noBerkas || '').trim();
-    const tahun = String(payload.tahun || '').trim();
-    const nama = String(payload.nama || '').trim();
-    if (!noBerkas || !tahun || !nama) {
-      return NextResponse.json(
-        { ok: false, message: 'Nomor berkas, tahun, dan nama pemohon wajib diisi.' },
-        { status: 400 }
-      );
-    }
-
     const state = await loadServerState({ includeSnapshots: false });
+    const daftarBerkas = getCachedRingkasBerkas(state);
+    const stats = getCachedStats(state);
+    const versiAktifObj = getVersiAktifMeta(
+      state.riwayatUnggahan,
+      state.config.versiUnggahanAktif
+    );
+
+    return NextResponse.json(
+      {
+        daftarBerkas,
+        tabelPemetaanStatus: state.config.tabelPemetaanStatus,
+        tabelNamaPetugas: state.config.tabelNamaPetugas,
+        petugasDikenal: state.config.petugasDikenal,
+        stats,
+        versiAktifObj,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/berkas',
+      method: 'GET',
+      requestId,
+      fallbackMessage: 'Gagal memuat data Kelola Berkas.',
+    });
+  }
+}
+
+export async function POST(request: Request) {
+  const requestId = createRequestId();
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const { data: payload } = await parseJsonWithLimit(request, createBerkasSchema, {
+      maxBytes: 128 * 1024,
+      invalidMessage: 'Nomor berkas, tahun, dan nama pemohon wajib diisi.',
+    });
+
+    const config = await getConfigOnly();
     const ctx = {
-      tabelPemetaanStatus: state.config.tabelPemetaanStatus,
-      tabelNamaPetugas: state.config.tabelNamaPetugas,
-      petugasDikenal: new Set(state.config.petugasDikenal),
+      tabelPemetaanStatus: config.tabelPemetaanStatus,
+      tabelNamaPetugas: config.tabelNamaPetugas,
+      petugasDikenal: new Set(config.petugasDikenal),
     };
 
     const recordBaru = evaluasiBerkasDenganAturan(
       {
-        id: `web-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        noBerkas,
-        tahun,
-        noBerkasUkur: String(payload.noBerkasUkur || ''),
-        nonUkur: String(payload.nonUkur || ''),
-        nama,
-        desa: String(payload.desa || ''),
-        kecamatanAsli: String(payload.kecamatanAsli || ''),
-        permohonan: String(payload.permohonan || ''),
-        namaPU: String(payload.namaPU || ''),
-        tglSPKISO: String(payload.tglSPKISO || ''),
-        tglSetorPUISO: String(payload.tglSetorPUISO || ''),
-        namaPG: String(payload.namaPG || ''),
-        korsubTematikISO: String(payload.korsubTematikISO || ''),
-        korsubSurveiISO: String(payload.korsubSurveiISO || ''),
-        kasiISO: String(payload.kasiISO || ''),
-        posisiAsli: String(payload.posisiAsli || ''),
-        tanggalPosisiISO: String(payload.tanggalPosisiISO || ''),
-        keterangan: String(payload.keterangan || ''),
+        id: `web-${randomUUID()}`,
+        noBerkas: payload.noBerkas,
+        tahun: payload.tahun,
+        noBerkasUkur: payload.noBerkasUkur,
+        nonUkur: payload.nonUkur,
+        nama: payload.nama,
+        desa: payload.desa,
+        kecamatanAsli: payload.kecamatanAsli,
+        permohonan: payload.permohonan,
+        namaPU: payload.namaPU,
+        tglSPKISO: payload.tglSPKISO,
+        tglSetorPUISO: payload.tglSetorPUISO,
+        namaPG: payload.namaPG,
+        korsubTematikISO: payload.korsubTematikISO,
+        korsubSurveiISO: payload.korsubSurveiISO,
+        kasiISO: payload.kasiISO,
+        posisiAsli: payload.posisiAsli,
+        tanggalPosisiISO: payload.tanggalPosisiISO,
+        keterangan: payload.keterangan,
         alihmediaSU: '',
         catatanTahunJanggal: '',
         catatanTanggalJanggal: '',
@@ -99,7 +108,7 @@ export async function POST(request: Request) {
       ctx
     );
 
-    const nextPetugasDikenal = [...state.config.petugasDikenal];
+    const nextPetugasDikenal = [...config.petugasDikenal];
     let petugasDikenalBerubah = false;
     if (
       recordBaru.statusStandar === 'Diproses SPP' &&
@@ -110,23 +119,19 @@ export async function POST(request: Request) {
       petugasDikenalBerubah = true;
     }
 
+    const actor = auth.session.user?.username || 'admin';
     const nextConfigBase = petugasDikenalBerubah
-      ? { ...state.config, petugasDikenal: nextPetugasDikenal }
-      : state.config;
-    const nextList = [recordBaru, ...state.daftarBerkas];
-    await Promise.all([
-      upsertSingleBerkas(
-        recordBaru,
-        {
-          config: nextConfigBase,
-          daftarBerkas: nextList,
-          riwayatUnggahan: state.riwayatUnggahan,
-        },
-        { updateConfig: petugasDikenalBerubah }
-      ),
+      ? { ...config, petugasDikenal: nextPetugasDikenal }
+      : config;
+
+    const [saved] = await Promise.all([
+      upsertSingleBerkas(recordBaru, {
+        updateConfig: petugasDikenalBerubah ? nextConfigBase : undefined,
+        updatedBy: actor,
+      }),
       logBerkasAudit({
         berkasId: recordBaru.id,
-        diubahOleh: auth.session.user?.username || 'admin',
+        diubahOleh: actor,
         peran: 'ADMIN',
         posisiBaru: recordBaru.posisiAsli,
         statusBaru: recordBaru.statusStandar,
@@ -135,41 +140,55 @@ export async function POST(request: Request) {
     ]);
 
     let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
-    let finalRecord = recordBaru;
-    if (state.config.googleSheet && isTwoWayAutoPushEnabled(state.config.googleSheet)) {
-      sheetSync = await syncUpsertBerkasToSheets(state.config.googleSheet, recordBaru);
+    let finalRecord = { ...recordBaru, version: saved.version };
+    if (config.googleSheet && isTwoWayAutoPushEnabled(config.googleSheet)) {
+      sheetSync = await syncUpsertBerkasToSheets(config.googleSheet, finalRecord);
       const nextGsCfg = applySheetSyncMeta(
-        state.config.googleSheet,
+        config.googleSheet,
         sheetSync,
-        `Tambah ${recordBaru.berkas}`
+        `Tambah ${finalRecord.berkas}`
       );
       const nextSyncedConfig = {
         ...nextConfigBase,
         googleSheet: nextGsCfg,
       };
       if (sheetSync.ok && typeof sheetSync.rowExcel === 'number') {
-        finalRecord = { ...recordBaru, rowExcel: sheetSync.rowExcel };
-        const syncedList = [finalRecord, ...state.daftarBerkas];
-        await upsertSingleBerkas(finalRecord, {
-          config: nextSyncedConfig,
-          daftarBerkas: syncedList,
-          riwayatUnggahan: state.riwayatUnggahan,
-        });
-      } else {
-        await saveConfigOnly(nextSyncedConfig);
+        finalRecord = { ...finalRecord, rowExcel: sheetSync.rowExcel };
+        const resynced = await upsertSingleBerkas(finalRecord, { updatedBy: actor });
+        finalRecord.version = resynced.version;
       }
+      await updateSyncRuntimeMeta(
+        {
+          lastPushText: nextGsCfg.terakhirKirim ?? null,
+          lastStatusMessage: nextGsCfg.statusSinkronTerakhir ?? null,
+        },
+        nextSyncedConfig
+      );
     }
 
-    return NextResponse.json({
-      ok: true,
-      berkas: finalRecord,
-      petugasDikenal: nextPetugasDikenal,
-      sheetSync,
+    logInfo('admin.berkas.created', {
+      requestId,
+      actor,
+      id: finalRecord.id,
+      berkas: finalRecord.berkas,
+      sheetSyncOk: sheetSync.ok,
     });
-  } catch (err) {
+
     return NextResponse.json(
-      { ok: false, message: err instanceof Error ? err.message : 'Gagal menambah berkas.' },
-      { status: 400 }
+      {
+        ok: true,
+        berkas: finalRecord,
+        petugasDikenal: nextPetugasDikenal,
+        sheetSync,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
     );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/berkas',
+      method: 'POST',
+      requestId,
+      fallbackMessage: 'Gagal menambah berkas.',
+    });
   }
 }

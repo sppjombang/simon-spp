@@ -173,6 +173,7 @@ export interface BerkasRecord {
   kemunculanGanda?: KemunculanGandaItem[];
   tidakDiUnggahanTerakhir: boolean;
   tahapan: TahapanBerkas[];
+  version?: number;
 }
 
 export interface PemetaanStatus {

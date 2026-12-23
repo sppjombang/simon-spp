@@ -1,24 +1,30 @@
-import { AKUN_PERAN, BULAN_ID, MAX_SNAPSHOTS } from '@/data/constants';
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import { AKUN_PERAN, MAX_SNAPSHOTS } from '@/data/constants';
 import {
   analisisMatrixSheet,
   evaluasiSemuaBerkas,
   normalisasiNamaTeks,
 } from '@/lib/berkas-engine';
-import {
-  formatWaktuWib,
-  pullMatrixFromAppsScript,
-} from '@/lib/google-sheets-bridge';
+import { parseXlsxBufferToSheets } from '@/lib/excel-io';
+import { pullMatrixFromAppsScript } from '@/lib/google-sheets-bridge';
 import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
 } from '@/lib/google-sheets-url';
+import { logInfo, logWarn } from '@/lib/logger';
 import {
+  acquireSyncLock,
   buildShellMeta,
   loadServerState,
+  logBerkasAudit,
+  releaseSyncLock,
+  replaceAllBerkasTransactional,
   saveConfigOnly,
-  saveServerState,
+  updateSyncRuntimeMeta,
 } from '@/lib/server-store';
 import { hitungRingkasanTemuanSync } from '@/lib/sync-summary';
+import { formatWaktuWib } from '@/lib/time-wib';
 import type {
   BerkasRecord,
   GoogleSheetConfig,
@@ -203,14 +209,6 @@ export async function fetchGoogleSheetXlsxBuffer(rawUrl: string): Promise<{
   };
 }
 
-function formatWibDateTime(d: Date): string {
-  return `${String(d.getDate()).padStart(2, '0')} ${
-    BULAN_ID[d.getMonth()]
-  } ${d.getFullYear()}, ${String(d.getHours()).padStart(2, '0')}:${String(
-    d.getMinutes()
-  ).padStart(2, '0')} WIB`;
-}
-
 async function computeSyncContentHash(
   records: BerkasRecord[],
   cfg: SimonConfig
@@ -296,7 +294,7 @@ export interface AutoSyncResult {
   shellMeta?: ReturnType<typeof buildShellMeta>;
 }
 
-let syncInFlight: Promise<AutoSyncResult> | null = null;
+let localSyncInFlight: Promise<AutoSyncResult> | null = null;
 
 async function runAutoSyncInternal(options?: {
   force?: boolean;
@@ -305,7 +303,7 @@ async function runAutoSyncInternal(options?: {
   const trigger = options?.trigger ?? 'AUTO';
   const force = Boolean(options?.force);
 
-  const state = await loadServerState();
+  const state = await loadServerState({ includeSnapshots: false, bypassCache: true });
   const gsCfg = state.config.googleSheet;
   if (!gsCfg) {
     return {
@@ -338,261 +336,317 @@ async function runAutoSyncInternal(options?: {
     }
   }
 
-  const now = new Date();
-  const nowISO = now.toISOString();
-  const waktuWib = formatWaktuWib(now);
-  let matrix: unknown[][] = [];
-  let fileLabel = '';
-  let nextCleanedUrl = gsCfg.url;
-
-  try {
-    if (gsCfg.mode === 'TWO_WAY_APPS_SCRIPT' && gsCfg.appsScriptUrl && gsCfg.bridgeToken) {
-      const parsedScript = parseAppsScriptWebAppUrl(gsCfg.appsScriptUrl);
-      if (!parsedScript.ok) {
-        return { ok: false, message: parsedScript.message };
-      }
-      const pulled = await pullMatrixFromAppsScript({
-        appsScriptUrl: parsedScript.data.cleanedUrl,
-        bridgeToken: gsCfg.bridgeToken,
-        namaSheet: gsCfg.namaSheet || '',
-      });
-      if (!pulled.ok) {
-        throw new GoogleSheetFetchError(pulled.message, pulled.status || 502);
-      }
-      matrix = pulled.matrix;
-      fileLabel = `Google Sheets — ${pulled.spreadsheetName} (${pulled.sheetName})`;
-    } else if (gsCfg.url) {
-      const fetched = await fetchGoogleSheetXlsxBuffer(gsCfg.url);
-      nextCleanedUrl = fetched.cleanedUrl;
-      const XLSX = await import('xlsx');
-      const wb = XLSX.read(new Uint8Array(fetched.buffer), {
-        type: 'array',
-        cellDates: false,
-      });
-      const sheets = wb.SheetNames || [];
-      if (sheets.length === 0) {
-        throw new GoogleSheetFetchError('Workbook Google Sheets kosong.', 400);
-      }
-      const preferredTrim = String(gsCfg.namaSheet || '').trim();
-      let targetSheet: string | undefined;
-      if (preferredTrim) {
-        targetSheet = sheets.find((s) => s.trim().toLowerCase() === preferredTrim.toLowerCase());
-      }
-      if (!targetSheet) {
-        targetSheet = sheets.find((s) => s.trim().toUpperCase() === 'OPNAME');
-      }
-      if (!targetSheet) {
-        targetSheet =
-          sheets.find((s) => {
-            const rows = XLSX.utils.sheet_to_json(wb.Sheets[s], {
-              header: 1,
-              raw: true,
-              defval: '',
-            }) as unknown[][];
-            const hdr = (rows[0] || []).map((h) => normalisasiNamaTeks(h));
-            return (hdr.includes('BERKAS') || hdr.includes('NO BERKAS')) && hdr.includes('POSISI');
-          }) || sheets[0];
-      }
-      matrix = XLSX.utils.sheet_to_json(wb.Sheets[targetSheet], {
-        header: 1,
-        raw: true,
-        defval: '',
-      }) as unknown[][];
-      fileLabel = fetched.displayFileName;
-    } else {
-      return {
-        ok: false,
-        skipped: true,
-        reason: 'unconfigured',
-        message: 'URL Google Spreadsheets belum diatur.',
-      };
-    }
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Gagal menarik data dari Google Sheets.';
-    const failedConfig: SimonConfig = {
-      ...state.config,
-      googleSheet: {
-        ...gsCfg,
-        lastAutoSyncAtISO: nowISO,
-        statusSinkronTerakhir: `${trigger === 'MANUAL' ? 'Sync manual' : 'Auto-sync'} gagal: ${errMsg} (${waktuWib})`.slice(0, 240),
-      },
-    };
-    await saveConfigOnly(failedConfig).catch(() => undefined);
-    return {
-      ok: false,
-      message: errMsg,
-      shellMeta: buildShellMeta({ ...state, config: failedConfig }),
-    };
-  }
-
-  const ctx = {
-    tabelPemetaanStatus: state.config.tabelPemetaanStatus,
-    tabelNamaPetugas: state.config.tabelNamaPetugas,
-    petugasDikenal: new Set(state.config.petugasDikenal),
-  };
-
-  const analisis = analisisMatrixSheet(matrix, fileLabel, state.daftarBerkas, ctx);
-  if (!analisis.ok) {
-    const failedConfig: SimonConfig = {
-      ...state.config,
-      googleSheet: {
-        ...gsCfg,
-        lastAutoSyncAtISO: nowISO,
-        statusSinkronTerakhir: `Auto-sync ditolak: ${analisis.alasan} (${waktuWib})`.slice(0, 240),
-      },
-    };
-    await saveConfigOnly(failedConfig).catch(() => undefined);
-    return {
-      ok: false,
-      message: analisis.alasan,
-      shellMeta: buildShellMeta({ ...state, config: failedConfig }),
-    };
-  }
-
-  const { pratinjau } = analisis;
-  const totalMasalah =
-    pratinjau.daftarDuplikat.length +
-    pratinjau.daftarAnomaliJanggal.length +
-    pratinjau.namaBaruList.length +
-    pratinjau.barisErrorDilewati;
-  const contentHash = await computeSyncContentHash(pratinjau.hasilBerkasBaruOnly, state.config);
-  const unchanged =
-    Boolean(gsCfg.lastSyncedContentHash) &&
-    gsCfg.lastSyncedContentHash === contentHash &&
-    state.daftarBerkas.length === pratinjau.hasilBerkasBaruOnly.length;
-
-  if (unchanged) {
-    const existingLaporan = state.config.laporanSyncTerakhir;
-    const syncedLaporan: LaporanTemuanSync = existingLaporan
-      ? {
-          ...existingLaporan,
-          totalDuplikat: pratinjau.daftarDuplikat.length,
-          totalAnomaliJanggal: pratinjau.daftarAnomaliJanggal.length,
-          totalNamaBaru: pratinjau.namaBaruList.length,
-        }
-      : buildLaporanSyncFromPratinjau(pratinjau, {
-          id: state.config.versiUnggahanAktif || `sync-${Date.now()}`,
-          waktuISO: nowISO,
-          waktuTeks: waktuWib,
-          sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
-          fileLabel,
-          jumlahValid: state.daftarBerkas.length,
-          sudahDitinjau: totalMasalah === 0,
-        });
-
-    const updatedGs: GoogleSheetConfig = {
-      ...gsCfg,
-      url: nextCleanedUrl,
-      terakhirTarik: waktuWib,
-      lastAutoSyncAtISO: nowISO,
-      statusSinkronTerakhir: `${
-        trigger === 'MANUAL' ? 'Cek Sheets' : 'Auto-sync'
-      }: Data sudah mutakhir (${waktuWib})`,
-    };
-    const nextConfig: SimonConfig = {
-      ...state.config,
-      googleSheet: updatedGs,
-      laporanSyncTerakhir: syncedLaporan,
-    };
-    await saveConfigOnly(nextConfig);
+  const lockOwner = `${trigger}:${randomUUID()}`;
+  const acquired = await acquireSyncLock(lockOwner, 180_000);
+  if (!acquired) {
+    logInfo('sheets_sync.skipped_locked', { trigger });
     return {
       ok: true,
-      changed: false,
-      jumlahValid: state.daftarBerkas.length,
-      message: 'Data Google Sheets sudah paling mutakhir (tidak ada perubahan).',
-      laporanSyncTerakhir: syncedLaporan,
-      shellMeta: buildShellMeta({ ...state, config: nextConfig }),
+      skipped: true,
+      reason: 'locked',
+      message: 'Sinkronisasi Google Sheets sedang diproses oleh permintaan lain.',
+      shellMeta: buildShellMeta(state),
     };
   }
 
-  const evaluated = evaluasiSemuaBerkas(structuredClone(pratinjau.hasilBerkasBaruOnly), ctx);
-  const setDikenal = new Set<string>();
-  evaluated.forEach((b) => {
-    if (b.statusStandar === 'Diproses SPP') {
-      if (b.petugas && b.petugas !== '-') setDikenal.add(normalisasiNamaTeks(b.petugas));
-      if (b.posisiAsli) setDikenal.add(normalisasiNamaTeks(b.posisiAsli));
-    }
-  });
-  const nextDikenal = Array.from(setDikenal);
+  try {
+    const now = new Date();
+    const nowISO = now.toISOString();
+    const waktuWib = formatWaktuWib(now);
+    let matrix: unknown[][] = [];
+    let fileLabel = '';
+    let nextCleanedUrl = gsCfg.url;
 
-  const idBaru = `v-${Date.now()}`;
-  const waktuLabel = formatWibDateTime(now);
-  const labelPrefix = trigger === 'MANUAL' ? 'Sync Sheets' : 'Auto-Sync Sheets';
-  const nextRiwayat = [
-    {
+    try {
+      if (gsCfg.mode === 'TWO_WAY_APPS_SCRIPT' && gsCfg.appsScriptUrl && gsCfg.bridgeToken) {
+        const parsedScript = parseAppsScriptWebAppUrl(gsCfg.appsScriptUrl);
+        if (!parsedScript.ok) {
+          return { ok: false, message: parsedScript.message };
+        }
+        const pulled = await pullMatrixFromAppsScript({
+          appsScriptUrl: parsedScript.data.cleanedUrl,
+          bridgeToken: gsCfg.bridgeToken,
+          namaSheet: gsCfg.namaSheet || '',
+        });
+        if (!pulled.ok) {
+          throw new GoogleSheetFetchError(pulled.message, pulled.status || 502);
+        }
+        matrix = pulled.matrix;
+        fileLabel = `Google Sheets — ${pulled.spreadsheetName} (${pulled.sheetName})`;
+      } else if (gsCfg.url) {
+        const fetched = await fetchGoogleSheetXlsxBuffer(gsCfg.url);
+        nextCleanedUrl = fetched.cleanedUrl;
+        const parsedWb = await parseXlsxBufferToSheets(fetched.buffer);
+        const sheets = parsedWb.sheetNames;
+        if (sheets.length === 0) {
+          throw new GoogleSheetFetchError('Workbook Google Sheets kosong.', 400);
+        }
+        const preferredTrim = String(gsCfg.namaSheet || '').trim();
+        let targetSheet: string | undefined;
+        if (preferredTrim) {
+          targetSheet = sheets.find((s) => s.trim().toLowerCase() === preferredTrim.toLowerCase());
+        }
+        if (!targetSheet) {
+          targetSheet = sheets.find((s) => s.trim().toUpperCase() === 'OPNAME');
+        }
+        if (!targetSheet) {
+          targetSheet =
+            sheets.find((s) => {
+              const rows = parsedWb.matrices[s] || [];
+              const hdr = (rows[0] || []).map((h) => normalisasiNamaTeks(h));
+              return (hdr.includes('BERKAS') || hdr.includes('NO BERKAS')) && hdr.includes('POSISI');
+            }) || sheets[0];
+        }
+        matrix = parsedWb.matrices[targetSheet] || [];
+        fileLabel = fetched.displayFileName;
+      } else {
+        return {
+          ok: false,
+          skipped: true,
+          reason: 'unconfigured',
+          message: 'URL Google Spreadsheets belum diatur.',
+        };
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menarik data dari Google Sheets.';
+      const statusMsg = `${trigger === 'MANUAL' ? 'Sync manual' : 'Auto-sync'} gagal: ${errMsg} (${waktuWib})`.slice(
+        0,
+        240
+      );
+      logWarn('sheets_sync.fetch_failed', { trigger, reason: errMsg });
+      const failedConfig: SimonConfig = {
+        ...state.config,
+        googleSheet: {
+          ...gsCfg,
+          lastAutoSyncAtISO: nowISO,
+          statusSinkronTerakhir: statusMsg,
+        },
+      };
+      await updateSyncRuntimeMeta(
+        { lastSyncAt: now, lastStatusMessage: statusMsg },
+        failedConfig
+      ).catch(() => undefined);
+      return {
+        ok: false,
+        message: errMsg,
+        shellMeta: buildShellMeta({ ...state, config: failedConfig }),
+      };
+    }
+
+    const ctx = {
+      tabelPemetaanStatus: state.config.tabelPemetaanStatus,
+      tabelNamaPetugas: state.config.tabelNamaPetugas,
+      petugasDikenal: new Set(state.config.petugasDikenal),
+    };
+
+    const analisis = analisisMatrixSheet(matrix, fileLabel, state.daftarBerkas, ctx);
+    if (!analisis.ok) {
+      const statusMsg = `Auto-sync ditolak: ${analisis.alasan} (${waktuWib})`.slice(0, 240);
+      logWarn('sheets_sync.rejected_schema', { trigger, reason: analisis.alasan });
+      const failedConfig: SimonConfig = {
+        ...state.config,
+        googleSheet: {
+          ...gsCfg,
+          lastAutoSyncAtISO: nowISO,
+          statusSinkronTerakhir: statusMsg,
+        },
+      };
+      await updateSyncRuntimeMeta(
+        { lastSyncAt: now, lastStatusMessage: statusMsg },
+        failedConfig
+      ).catch(() => undefined);
+      return {
+        ok: false,
+        message: analisis.alasan,
+        shellMeta: buildShellMeta({ ...state, config: failedConfig }),
+      };
+    }
+
+    const { pratinjau } = analisis;
+    const totalMasalah =
+      pratinjau.daftarDuplikat.length +
+      pratinjau.daftarAnomaliJanggal.length +
+      pratinjau.namaBaruList.length +
+      pratinjau.barisErrorDilewati;
+    const contentHash = await computeSyncContentHash(pratinjau.hasilBerkasBaruOnly, state.config);
+    const unchanged =
+      Boolean(gsCfg.lastSyncedContentHash) &&
+      gsCfg.lastSyncedContentHash === contentHash &&
+      state.daftarBerkas.length === pratinjau.hasilBerkasBaruOnly.length;
+
+    if (unchanged) {
+      const existingLaporan = state.config.laporanSyncTerakhir;
+      const syncedLaporan: LaporanTemuanSync = existingLaporan
+        ? {
+            ...existingLaporan,
+            totalDuplikat: pratinjau.daftarDuplikat.length,
+            totalAnomaliJanggal: pratinjau.daftarAnomaliJanggal.length,
+            totalNamaBaru: pratinjau.namaBaruList.length,
+          }
+        : buildLaporanSyncFromPratinjau(pratinjau, {
+            id: state.config.versiUnggahanAktif || `sync-${Date.now()}`,
+            waktuISO: nowISO,
+            waktuTeks: waktuWib,
+            sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
+            fileLabel,
+            jumlahValid: state.daftarBerkas.length,
+            sudahDitinjau: totalMasalah === 0,
+          });
+
+      const statusMsg = `${
+        trigger === 'MANUAL' ? 'Cek Sheets' : 'Auto-sync'
+      }: Data sudah mutakhir (${waktuWib})`;
+      const updatedGs: GoogleSheetConfig = {
+        ...gsCfg,
+        url: nextCleanedUrl,
+        terakhirTarik: waktuWib,
+        lastAutoSyncAtISO: nowISO,
+        statusSinkronTerakhir: statusMsg,
+      };
+      const nextConfig: SimonConfig = {
+        ...state.config,
+        googleSheet: updatedGs,
+        laporanSyncTerakhir: syncedLaporan,
+      };
+      await Promise.all([
+        saveConfigOnly(nextConfig),
+        updateSyncRuntimeMeta({
+          lastSyncAt: now,
+          lastPullText: waktuWib,
+          lastStatusMessage: statusMsg,
+          lastContentHash: contentHash,
+        }),
+      ]);
+      logInfo('sheets_sync.unchanged', { trigger, jumlahValid: state.daftarBerkas.length });
+      return {
+        ok: true,
+        changed: false,
+        jumlahValid: state.daftarBerkas.length,
+        message: 'Data Google Sheets sudah paling mutakhir (tidak ada perubahan).',
+        laporanSyncTerakhir: syncedLaporan,
+        shellMeta: buildShellMeta({ ...state, config: nextConfig }),
+      };
+    }
+
+    const evaluated = evaluasiSemuaBerkas(structuredClone(pratinjau.hasilBerkasBaruOnly), ctx);
+    const setDikenal = new Set<string>();
+    evaluated.forEach((b) => {
+      if (b.statusStandar === 'Diproses SPP') {
+        if (b.petugas && b.petugas !== '-') setDikenal.add(normalisasiNamaTeks(b.petugas));
+        if (b.posisiAsli) setDikenal.add(normalisasiNamaTeks(b.posisiAsli));
+      }
+    });
+    const nextDikenal = Array.from(setDikenal);
+
+    const idBaru = `v-${Date.now()}`;
+    const labelPrefix = trigger === 'MANUAL' ? 'Sync Sheets' : 'Auto-Sync Sheets';
+    const newSnapshot = {
       id: idBaru,
-      waktu: waktuLabel,
+      waktu: waktuWib,
       namaFile: `${fileLabel} (${labelPrefix})`,
       pengunggah:
         trigger === 'CRON'
           ? 'Sistem Cron (Auto-Sync)'
           : `${AKUN_PERAN.ADMIN.nama} (${labelPrefix})`,
       jumlahValid: evaluated.length,
-      daftarBerkasSnapshot: structuredClone(evaluated),
-    },
-    ...state.riwayatUnggahan,
-  ].slice(0, MAX_SNAPSHOTS);
+      daftarBerkasSnapshot: evaluated,
+    };
 
-  const laporanSyncTerakhir = buildLaporanSyncFromPratinjau(pratinjau, {
-    id: idBaru,
-    waktuISO: nowISO,
-    waktuTeks: waktuWib,
-    sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
-    fileLabel,
-    jumlahValid: evaluated.length,
-    sudahDitinjau: totalMasalah === 0,
-  });
+    const laporanSyncTerakhir = buildLaporanSyncFromPratinjau(pratinjau, {
+      id: idBaru,
+      waktuISO: nowISO,
+      waktuTeks: waktuWib,
+      sumber: trigger === 'MANUAL' ? 'MANUAL_SYNC' : 'AUTO_SYNC',
+      fileLabel,
+      jumlahValid: evaluated.length,
+      sudahDitinjau: totalMasalah === 0,
+    });
 
-  const nextGsCfg: GoogleSheetConfig = {
-    ...gsCfg,
-    url: nextCleanedUrl,
-    terakhirTarik: waktuWib,
-    lastAutoSyncAtISO: nowISO,
-    lastSyncedContentHash: contentHash,
-    statusSinkronTerakhir: `${labelPrefix}: ${evaluated.length.toLocaleString(
+    const statusMsg = `${labelPrefix}: ${evaluated.length.toLocaleString(
       'id-ID'
-    )} berkas disinkronkan (${waktuWib})`,
-  };
+    )} berkas disinkronkan (${waktuWib})`;
+    const nextGsCfg: GoogleSheetConfig = {
+      ...gsCfg,
+      url: nextCleanedUrl,
+      terakhirTarik: waktuWib,
+      lastAutoSyncAtISO: nowISO,
+      lastSyncedContentHash: contentHash,
+      statusSinkronTerakhir: statusMsg,
+    };
 
-  const nextState = {
-    config: {
+    const nextConfig: SimonConfig = {
       ...state.config,
       petugasDikenal: nextDikenal,
       versiUnggahanAktif: idBaru,
       googleSheet: nextGsCfg,
       laporanSyncTerakhir,
-    },
-    daftarBerkas: evaluated,
-    riwayatUnggahan: nextRiwayat,
-  };
+    };
 
-  await saveServerState(nextState);
+    await replaceAllBerkasTransactional({
+      config: nextConfig,
+      daftarBerkas: evaluated,
+      updatedBy: trigger === 'CRON' ? 'cron-sheets-sync' : 'admin-sheets-sync',
+      newSnapshot,
+      maxSnapshots: MAX_SNAPSHOTS,
+      syncRuntimePatch: {
+        lastSyncAt: now,
+        lastPullText: waktuWib,
+        lastStatusMessage: statusMsg,
+        lastContentHash: contentHash,
+      },
+    });
 
-  return {
-    ok: true,
-    changed: true,
-    jumlahValid: evaluated.length,
-    message:
-      totalMasalah > 0
-        ? `Sinkronisasi berhasil (${evaluated.length.toLocaleString(
-            'id-ID'
-          )} berkas). Ditemukan ${totalMasalah.toLocaleString('id-ID')} catatan untuk ditinjau.`
-        : `Sinkronisasi berhasil (${evaluated.length.toLocaleString('id-ID')} berkas, tanpa kendala).`,
-    laporanSyncTerakhir,
-    shellMeta: buildShellMeta(nextState),
-  };
+    await logBerkasAudit({
+      berkasId: 'SYNC_SHEETS',
+      diubahOleh: trigger === 'CRON' ? 'cron-sheets-sync' : 'admin',
+      peran: trigger === 'CRON' ? 'SYSTEM' : 'ADMIN',
+      keterangan: `${labelPrefix} menerapkan ${evaluated.length} berkas (versi ${idBaru})`,
+    });
+
+    const nextState = {
+      config: nextConfig,
+      daftarBerkas: evaluated,
+      riwayatUnggahan: [
+        { ...newSnapshot, punyaSnapshot: true, daftarBerkasSnapshot: [] },
+        ...state.riwayatUnggahan,
+      ].slice(0, MAX_SNAPSHOTS),
+    };
+
+    logInfo('sheets_sync.applied', {
+      trigger,
+      versiId: idBaru,
+      jumlahValid: evaluated.length,
+      totalMasalah,
+    });
+
+    return {
+      ok: true,
+      changed: true,
+      jumlahValid: evaluated.length,
+      message:
+        totalMasalah > 0
+          ? `Sinkronisasi berhasil (${evaluated.length.toLocaleString(
+              'id-ID'
+            )} berkas). Ditemukan ${totalMasalah.toLocaleString('id-ID')} catatan untuk ditinjau.`
+          : `Sinkronisasi berhasil (${evaluated.length.toLocaleString('id-ID')} berkas, tanpa kendala).`,
+      laporanSyncTerakhir,
+      shellMeta: buildShellMeta(nextState),
+    };
+  } finally {
+    await releaseSyncLock(lockOwner);
+  }
 }
 
 /**
- * Menjalankan sinkronisasi otomatis Google Sheets dengan deduplikasi proses paralel (in-flight lock).
+ * Menjalankan sinkronisasi otomatis Google Sheets dengan deduplikasi lokal + distributed lock DB.
  */
 export async function jalankanAutoSyncGoogleSheets(options?: {
   force?: boolean;
   trigger?: 'AUTO' | 'MANUAL' | 'CRON';
 }): Promise<AutoSyncResult> {
-  if (syncInFlight) return syncInFlight;
-  syncInFlight = runAutoSyncInternal(options).finally(() => {
-    syncInFlight = null;
+  if (localSyncInFlight) return localSyncInFlight;
+  localSyncInFlight = runAutoSyncInternal(options).finally(() => {
+    localSyncInFlight = null;
   });
-  return syncInFlight;
+  return localSyncInFlight;
 }

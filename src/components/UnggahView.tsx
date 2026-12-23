@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
 import type { ShellMeta } from '@/components/AppShell';
 import {
   analisisMatrixSheet,
@@ -9,6 +8,7 @@ import {
   normalisasiNamaTeks,
   parseCsvTeks,
 } from '@/lib/berkas-engine';
+import { parseXlsxBufferToSheets, type ParsedWorkbookSheets } from '@/lib/excel-io';
 import {
   DEFAULT_SIMON_WEBHOOK_URLS,
   generateAppsScriptBridgeCode,
@@ -87,7 +87,7 @@ export default function UnggahView({
   onToast,
 }: UnggahViewProps) {
   const [dragOver, setDragOver] = useState(false);
-  const [workbookAktif, setWorkbookAktif] = useState<XLSX.WorkBook | null>(null);
+  const [workbookAktif, setWorkbookAktif] = useState<ParsedWorkbookSheets | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('');
   const [remoteBridgePullActive, setRemoteBridgePullActive] = useState(false);
@@ -198,20 +198,16 @@ export default function UnggahView({
   };
 
   const prosesSheetDariWorkbook = (
-    wb: XLSX.WorkBook,
+    wb: ParsedWorkbookSheets,
     sheetName: string,
     namaFile: string,
     customSuccessToast?: string
   ) => {
-    const matrix = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], {
-      header: 1,
-      raw: true,
-      defval: '',
-    }) as unknown[][];
+    const matrix = wb.matrices[sheetName] || [];
     jalankanAnalisisMatrix(matrix, namaFile, customSuccessToast);
   };
 
-  const prosesArrayBufferWorkbook = (
+  const prosesArrayBufferWorkbook = async (
     buf: ArrayBuffer,
     namaFile: string,
     preferredSheetName?: string
@@ -224,8 +220,8 @@ export default function UnggahView({
     setRemoteBridgePullActive(false);
 
     try {
-      const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false });
-      const sheets = wb.SheetNames || [];
+      const wb = await parseXlsxBufferToSheets(buf);
+      const sheets = wb.sheetNames || [];
       if (sheets.length === 0) {
         setPenolakan({
           namaFile,
@@ -251,11 +247,7 @@ export default function UnggahView({
         if (!targetSheet) {
           targetSheet =
             sheets.find((s) => {
-              const rows = XLSX.utils.sheet_to_json(wb.Sheets[s], {
-                header: 1,
-                raw: true,
-                defval: '',
-              }) as unknown[][];
+              const rows = wb.matrices[s] || [];
               const hdr = (rows[0] || []).map((h) => normalisasiNamaTeks(h));
               return (
                 (hdr.includes('BERKAS') || hdr.includes('NO BERKAS')) && hdr.includes('POSISI')
@@ -274,7 +266,7 @@ export default function UnggahView({
     } catch (err) {
       setPenolakan({
         namaFile,
-        alasan: `Gagal mem-parsing file Excel: ${
+        alasan: `Gagal mem-parsing file Excel (.xlsx): ${
           err instanceof Error ? err.message : String(err)
         }`,
         headerDitemukan: [],
@@ -292,10 +284,21 @@ export default function UnggahView({
     setSheetNames([]);
     setWorkbookAktif(null);
 
-    if (!['csv', 'xlsx', 'xls'].includes(ext)) {
+    if (ext === 'xls') {
       setPenolakan({
         namaFile,
-        alasan: 'Format file tidak didukung. Gunakan file CSV, XLSX, atau XLS.',
+        alasan:
+          'Format biner Excel lama (.xls / Excel 97-2003) tidak lagi didukung demi keamanan. Buka file di Excel lalu Simpan Sebagai (.xlsx) atau (.csv).',
+        headerDitemukan: [],
+      });
+      onToast('Format .xls lama tidak didukung. Simpan ulang sebagai .xlsx atau .csv.');
+      return;
+    }
+
+    if (!['csv', 'xlsx'].includes(ext)) {
+      setPenolakan({
+        namaFile,
+        alasan: 'Format file tidak didukung. Gunakan file XLSX atau CSV.',
         headerDitemukan: [],
       });
       onToast('File ditolak karena tidak memenuhi syarat kolom wajib.');
@@ -316,7 +319,7 @@ export default function UnggahView({
 
     reader.onload = (e) => {
       const buf = e.target?.result as ArrayBuffer;
-      prosesArrayBufferWorkbook(buf, namaFile);
+      void prosesArrayBufferWorkbook(buf, namaFile);
     };
     reader.readAsArrayBuffer(file);
   };
@@ -385,7 +388,7 @@ export default function UnggahView({
         onGoogleSheetSaved?.(nextCfg);
       }
 
-      prosesArrayBufferWorkbook(buf, displayFileName, preferred || undefined);
+      await prosesArrayBufferWorkbook(buf, displayFileName, preferred || undefined);
     } catch (err) {
       const msg =
         err instanceof Error

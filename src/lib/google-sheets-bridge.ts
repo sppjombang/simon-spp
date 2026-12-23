@@ -1,10 +1,13 @@
-import { BULAN_ID } from '@/data/constants';
+import 'server-only';
 import { parseAppsScriptWebAppUrl } from '@/lib/google-sheets-url';
+import { formatWaktuWib } from '@/lib/time-wib';
 import type {
   BerkasRecord,
   GoogleSheetConfig,
   SheetSyncStatusResult,
 } from '@/types/simon';
+
+export { formatWaktuWib };
 
 const SINGLE_SYNC_TIMEOUT_MS = 12_000;
 const BULK_SYNC_TIMEOUT_MS = 28_000;
@@ -57,15 +60,6 @@ interface BridgeMutationResponse {
   action?: 'inserted' | 'updated' | 'deleted' | 'noop' | 'not_found';
   rowExcel?: number;
   skippedFormulas?: number;
-}
-
-export function formatWaktuWib(date: Date): string {
-  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
-  return `${String(wib.getUTCDate()).padStart(2, '0')} ${
-    BULAN_ID[wib.getUTCMonth()]
-  } ${wib.getUTCFullYear()}, ${String(wib.getUTCHours()).padStart(2, '0')}:${String(
-    wib.getUTCMinutes()
-  ).padStart(2, '0')} WIB`;
 }
 
 export function isTwoWayBridgeConfigured(cfg?: GoogleSheetConfig | null): boolean {

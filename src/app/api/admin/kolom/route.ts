@@ -1,40 +1,59 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
-import { buildShellMeta, loadServerState, saveServerState } from '@/lib/server-store';
+import { createRequestId, logInfo, safeApiError } from '@/lib/logger';
+import {
+  buildShellMeta,
+  getConfigOnly,
+  loadServerState,
+  logBerkasAudit,
+  saveConfigOnly,
+} from '@/lib/server-store';
 import { migrasiTampilanKolomUser } from '@/lib/storage';
+import { kolomPatchSchema, parseJsonWithLimit } from '@/lib/validation';
 import type { TampilanKolomUser } from '@/types/simon';
 
 export async function GET(request: Request) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) return auth.response;
-
-  const state = await loadServerState({ includeSnapshots: false });
-  const tampilanKolomUser = migrasiTampilanKolomUser(
-    state.config.tampilanKolomUser,
-    state.config.izinKeterangan?.USER !== false
-  );
-  return NextResponse.json(
-    {
-      izinKeterangan: {
-        ADMIN: true,
-        USER: tampilanKolomUser.keterangan,
-      },
-      tampilanKolomUser,
-      shellMeta: buildShellMeta(state),
-    },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
-}
-
-export async function PATCH(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const body = (await request.json()) as {
-      tampilanKolomUser?: Partial<TampilanKolomUser>;
-      userVisible?: boolean;
-    };
+    const state = await loadServerState({ includeSnapshots: false });
+    const tampilanKolomUser = migrasiTampilanKolomUser(
+      state.config.tampilanKolomUser,
+      state.config.izinKeterangan?.USER !== false
+    );
+    return NextResponse.json(
+      {
+        izinKeterangan: {
+          ADMIN: true,
+          USER: tampilanKolomUser.keterangan,
+        },
+        tampilanKolomUser,
+        shellMeta: buildShellMeta(state),
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/kolom',
+      method: 'GET',
+      requestId,
+      fallbackMessage: 'Gagal memuat pengaturan kolom.',
+    });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const requestId = createRequestId();
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const { data: body } = await parseJsonWithLimit(request, kolomPatchSchema, {
+      maxBytes: 16 * 1024,
+      invalidMessage: 'Payload pengaturan kolom tidak valid.',
+    });
     const patch = body.tampilanKolomUser;
     const hasFieldPatch =
       Boolean(patch && typeof patch === 'object') &&
@@ -50,14 +69,14 @@ export async function PATCH(request: Request) {
           ok: false,
           message: 'Minimal satu pengaturan tampilan kolom boolean harus diisi.',
         },
-        { status: 400 }
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
-    const state = await loadServerState({ includeSnapshots: false });
+    const config = await getConfigOnly();
     const cur = migrasiTampilanKolomUser(
-      state.config.tampilanKolomUser,
-      state.config.izinKeterangan?.USER !== false
+      config.tampilanKolomUser,
+      config.izinKeterangan?.USER !== false
     );
     const nextTampilan: TampilanKolomUser = {
       keterangan:
@@ -83,28 +102,35 @@ export async function PATCH(request: Request) {
       USER: nextTampilan.keterangan,
     };
 
-    await saveServerState(
-      {
-        config: {
-          ...state.config,
-          izinKeterangan: nextIzin,
-          tampilanKolomUser: nextTampilan,
-        },
-        daftarBerkas: state.daftarBerkas,
-        riwayatUnggahan: state.riwayatUnggahan,
-      },
-      { skipSnapshots: true }
-    );
-
-    return NextResponse.json({
-      ok: true,
+    await saveConfigOnly({
+      ...config,
       izinKeterangan: nextIzin,
       tampilanKolomUser: nextTampilan,
     });
-  } catch {
+
+    const actor = auth.session.user?.username || 'admin';
+    await logBerkasAudit({
+      berkasId: 'CONFIG_KOLOM',
+      diubahOleh: actor,
+      peran: 'ADMIN',
+      keterangan: `Perbarui tampilan kolom user: ${JSON.stringify(nextTampilan)}`,
+    });
+    logInfo('admin.kolom.updated', { requestId, actor, tampilanKolomUser: nextTampilan });
+
     return NextResponse.json(
-      { ok: false, message: 'Gagal memperbarui pengaturan kolom.' },
-      { status: 400 }
+      {
+        ok: true,
+        izinKeterangan: nextIzin,
+        tampilanKolomUser: nextTampilan,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
     );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/kolom',
+      method: 'PATCH',
+      requestId,
+      fallbackMessage: 'Gagal memperbarui pengaturan kolom.',
+    });
   }
 }

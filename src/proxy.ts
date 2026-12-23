@@ -2,31 +2,13 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
 const SESSION_COOKIE_NAME = 'simon_spp_session';
+const DEV_FALLBACK_SESSION_SECRET = 'simon-spp-dev-secret-jombang-2026-change-in-prod';
 
-let cfWorkersChecked = false;
-let cfWorkersEnvCache: Record<string, unknown> | null = null;
-
-async function getSecret(): Promise<string> {
-  if (!cfWorkersChecked) {
-    cfWorkersChecked = true;
-    try {
-      const modName = 'cloudflare:workers';
-      const cfMod = (await import(/* webpackIgnore: true */ /* @vite-ignore */ modName)) as {
-        env?: Record<string, unknown>;
-      };
-      cfWorkersEnvCache = cfMod.env ?? null;
-    } catch {
-      cfWorkersEnvCache = null;
-    }
-  }
-  const cfSecret = cfWorkersEnvCache?.SESSION_SECRET;
-  if (typeof cfSecret === 'string' && cfSecret.trim().length >= 16) {
-    return cfSecret.trim();
-  }
-  const envSecret = process.env.SESSION_SECRET;
-  if (envSecret && envSecret.length >= 16) return envSecret;
-  if (process.env.NODE_ENV !== 'production') {
-    return 'simon-spp-dev-secret-jombang-2026-change-in-prod';
+function getProxySecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim() || '';
+  if (envSecret.length >= 16) return envSecret;
+  if (process.env.NODE_ENV !== 'production' && process.env.VERCEL !== '1') {
+    return DEV_FALLBACK_SESSION_SECRET;
   }
   return '';
 }
@@ -40,9 +22,9 @@ function base64UrlToUint8Array(b64url: string): Uint8Array {
   return bytes;
 }
 
-async function verifyTokenEdge(token: string | undefined): Promise<boolean> {
+async function verifyTokenInProxy(token: string | undefined): Promise<boolean> {
   if (!token) return false;
-  const secret = await getSecret();
+  const secret = getProxySecret();
   if (!secret) return false;
   const parts = token.split('.');
   if (parts.length !== 2) return false;
@@ -85,13 +67,13 @@ async function verifyTokenEdge(token: string | undefined): Promise<boolean> {
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const isAdmin = await verifyTokenEdge(token);
+  const isAdmin = await verifyTokenInProxy(token);
 
   if (pathname.startsWith('/api/admin')) {
     if (!isAdmin) {
       return NextResponse.json(
         { ok: false, message: 'Akses ditolak. Silakan login sebagai Admin.' },
-        { status: 401 }
+        { status: 401, headers: { 'Cache-Control': 'no-store' } }
       );
     }
     return NextResponse.next();

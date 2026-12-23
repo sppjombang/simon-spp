@@ -1,57 +1,88 @@
-import { neon } from '@neondatabase/serverless';
-import { drizzle, type NeonHttpDatabase } from 'drizzle-orm/neon-http';
+import 'server-only';
+import { neon, Pool } from '@neondatabase/serverless';
+import { sql } from 'drizzle-orm';
+import { drizzle as drizzleHttp, type NeonHttpDatabase } from 'drizzle-orm/neon-http';
+import {
+  drizzle as drizzlePool,
+  type NeonDatabase,
+} from 'drizzle-orm/neon-serverless';
+import { getDatabaseUrl } from '@/lib/env';
 import * as schema from './schema';
 
 export type SimonDb = NeonHttpDatabase<typeof schema>;
+export type SimonTxDb = NeonDatabase<typeof schema>;
 
-let cfWorkersChecked = false;
-let cfWorkersEnvCache: Record<string, unknown> | null = null;
-let cachedUrl: string | null = null;
-let cachedDb: SimonDb | null = null;
+let cachedHttpUrl: string | null = null;
+let cachedHttpDb: SimonDb | null = null;
 
-function createDrizzleFromUrl(url: string): SimonDb {
-  if (cachedDb && cachedUrl === url) return cachedDb;
-  const sql = neon(url);
-  cachedUrl = url;
-  cachedDb = drizzle(sql, { schema });
-  return cachedDb;
-}
-
-async function resolveDatabaseUrl(): Promise<string> {
-  const nodeUrl = process.env.DATABASE_URL?.trim();
-  if (nodeUrl) return nodeUrl;
-
-  if (!cfWorkersChecked) {
-    cfWorkersChecked = true;
-    try {
-      const modName = 'cloudflare:workers';
-      const cfMod = (await import(/* webpackIgnore: true */ /* @vite-ignore */ modName)) as {
-        env?: Record<string, unknown>;
-      };
-      cfWorkersEnvCache = cfMod.env ?? null;
-    } catch {
-      cfWorkersEnvCache = null;
-    }
-  }
-
-  const cfUrl = cfWorkersEnvCache?.DATABASE_URL;
-  return typeof cfUrl === 'string' ? cfUrl.trim() : '';
+function createHttpDrizzle(url: string): SimonDb {
+  if (cachedHttpDb && cachedHttpUrl === url) return cachedHttpDb;
+  const queryFn = neon(url);
+  cachedHttpUrl = url;
+  cachedHttpDb = drizzleHttp(queryFn, { schema });
+  return cachedHttpDb;
 }
 
 /**
- * Mengembalikan instance Drizzle HTTP (pooled DATABASE_URL) secara sinkron dari process.env.
+ * Mengembalikan instance Drizzle HTTP (pooled DATABASE_URL) untuk query cepat satu-shot.
  */
 export function getDb(): SimonDb | null {
-  const url = process.env.DATABASE_URL?.trim();
+  const url = getDatabaseUrl();
   if (!url) return null;
-  return createDrizzleFromUrl(url);
+  return createHttpDrizzle(url);
 }
 
 /**
- * Mengembalikan instance Drizzle HTTP (pooled DATABASE_URL) dari process.env maupun binding Cloudflare Workers.
+ * Alias async yang dipertahankan agar kompatibel dengan pemanggil existing.
  */
 export async function getDbAsync(): Promise<SimonDb | null> {
-  const url = await resolveDatabaseUrl();
-  if (!url) return null;
-  return createDrizzleFromUrl(url);
+  return getDb();
+}
+
+/**
+ * Menjalankan transaksi ACID interaktif via Neon WebSocket Pool untuk operasi bulk
+ * (impor Excel, auto-sync, pulihkan snapshot, reset) agar atomik dan tidak melebihi
+ * batas ukuran body HTTP tunggal.
+ */
+export async function withDbTransaction<T>(
+  fn: (tx: SimonTxDb) => Promise<T>
+): Promise<T> {
+  const url = getDatabaseUrl();
+  if (!url) {
+    throw new Error('DATABASE_URL belum dikonfigurasi.');
+  }
+  const pool = new Pool({ connectionString: url });
+  try {
+    const db = drizzlePool(pool, { schema });
+    return await db.transaction(async (tx) => fn(tx as unknown as SimonTxDb));
+  } finally {
+    await pool.end().catch(() => undefined);
+  }
+}
+
+/**
+ * Pemeriksaan kesehatan konektivitas PostgreSQL (`SELECT 1`) beserta latensi ms.
+ */
+export async function checkDbHealth(): Promise<{
+  configured: boolean;
+  ok: boolean;
+  latencyMs: number;
+  error?: string;
+}> {
+  const db = getDb();
+  if (!db) {
+    return { configured: false, ok: false, latencyMs: 0 };
+  }
+  const start = Date.now();
+  try {
+    await db.execute(sql`SELECT 1`);
+    return { configured: true, ok: true, latencyMs: Date.now() - start };
+  } catch (err) {
+    return {
+      configured: true,
+      ok: false,
+      latencyMs: Date.now() - start,
+      error: err instanceof Error ? err.message : 'Database ping failed',
+    };
+  }
 }

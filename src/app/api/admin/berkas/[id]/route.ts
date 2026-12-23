@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AKUN_PERAN, BULAN_ID, MAX_SNAPSHOTS } from '@/data/constants';
+import { AKUN_PERAN, MAX_SNAPSHOTS } from '@/data/constants';
 import { requireAdmin } from '@/lib/auth';
 import {
   bersihkanNilaiExcel,
@@ -13,39 +13,59 @@ import {
   syncDeleteBerkasFromSheets,
   syncUpdateBerkasToSheets,
 } from '@/lib/google-sheets-bridge';
+import { createRequestId, logInfo, safeApiError } from '@/lib/logger';
 import {
   deleteSingleBerkas,
+  getSingleBerkasById,
   loadServerState,
   logBerkasAudit,
-  saveConfigOnly,
+  updateSyncRuntimeMeta,
   upsertSingleBerkas,
 } from '@/lib/server-store';
+import { formatWaktuWib } from '@/lib/time-wib';
+import {
+  berkasIdParamSchema,
+  parseJsonWithLimit,
+  patchBerkasSchema,
+} from '@/lib/validation';
 import type { SheetSyncStatusResult } from '@/types/simon';
 
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const { id } = await context.params;
-    const payload = (await request.json()) as Record<string, unknown>;
-    const state = await loadServerState({ includeSnapshots: false });
-    const idx = state.daftarBerkas.findIndex((b) => b.id === id);
-    if (idx === -1) {
+    const { id: rawId } = await context.params;
+    const parsedId = berkasIdParamSchema.safeParse(rawId);
+    if (!parsedId.success) {
+      return NextResponse.json(
+        { ok: false, message: 'ID berkas tidak valid.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    const id = parsedId.data;
+
+    const { data: payload } = await parseJsonWithLimit(request, patchBerkasSchema, {
+      maxBytes: 128 * 1024,
+      invalidMessage: 'Payload pembaruan berkas tidak valid.',
+    });
+
+    const { berkas: existing, config } = await getSingleBerkasById(id);
+    if (!existing) {
       return NextResponse.json(
         { ok: false, message: 'Berkas tidak ditemukan.' },
-        { status: 404 }
+        { status: 404, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
-    const existing = state.daftarBerkas[idx];
     const ctx = {
-      tabelPemetaanStatus: state.config.tabelPemetaanStatus,
-      tabelNamaPetugas: state.config.tabelNamaPetugas,
-      petugasDikenal: new Set(state.config.petugasDikenal),
+      tabelPemetaanStatus: config.tabelPemetaanStatus,
+      tabelNamaPetugas: config.tabelNamaPetugas,
+      petugasDikenal: new Set(config.petugasDikenal),
     };
 
     let updated = existing;
@@ -74,8 +94,8 @@ export async function PATCH(
         keterangan: String(payload.keterangan || '').trim(),
       };
     } else {
-      const nextNoBerkas = String(payload.noBerkas ?? existing.noBerkas);
-      const nextTahun = String(payload.tahun ?? existing.tahun);
+      const nextNoBerkas = String(payload.noBerkas ?? existing.noBerkas).trim() || existing.noBerkas;
+      const nextTahun = String(payload.tahun ?? existing.tahun).trim() || existing.tahun;
       const rawNoBerkasUkur = String(payload.noBerkasUkur ?? existing.noBerkasUkur);
       const nextNoBerkasUkur =
         existing.noBerkasUkur === existing.berkas &&
@@ -91,7 +111,7 @@ export async function PATCH(
           tahun: nextTahun,
           noBerkasUkur: nextNoBerkasUkur,
           nonUkur: String(payload.nonUkur ?? existing.nonUkur),
-          nama: String(payload.nama ?? existing.nama),
+          nama: String(payload.nama ?? existing.nama).trim() || existing.nama,
           desa: String(payload.desa ?? existing.desa),
           kecamatanAsli: String(payload.kecamatanAsli ?? existing.kecamatanAsli),
           permohonan: String(payload.permohonan ?? existing.permohonan),
@@ -110,7 +130,7 @@ export async function PATCH(
       );
     }
 
-    const nextPetugasDikenal = [...state.config.petugasDikenal];
+    const nextPetugasDikenal = [...config.petugasDikenal];
     let petugasDikenalBerubah = false;
     if (
       updated.statusStandar === 'Diproses SPP' &&
@@ -121,36 +141,42 @@ export async function PATCH(
       petugasDikenalBerubah = true;
     }
 
+    const actor = auth.session.user?.username || 'admin';
     const nextConfigBase = petugasDikenalBerubah
-      ? { ...state.config, petugasDikenal: nextPetugasDikenal }
-      : state.config;
-    const nextList = state.daftarBerkas.map((b, i) => (i === idx ? updated : b));
+      ? { ...config, petugasDikenal: nextPetugasDikenal }
+      : config;
 
-    await Promise.all([
-      upsertSingleBerkas(
-        updated,
+    const saveRes = await upsertSingleBerkas(updated, {
+      updateConfig: petugasDikenalBerubah ? nextConfigBase : undefined,
+      updatedBy: actor,
+      expectedVersion: payload.expectedVersion,
+    });
+
+    if (saveRes.conflict) {
+      return NextResponse.json(
         {
-          config: nextConfigBase,
-          daftarBerkas: nextList,
-          riwayatUnggahan: state.riwayatUnggahan,
+          ok: false,
+          message:
+            'Berkas ini baru saja diperbarui oleh sesi lain atau sinkronisasi Google Sheets. Muat ulang data lalu coba lagi.',
         },
-        { updateConfig: petugasDikenalBerubah }
-      ),
-      logBerkasAudit({
-        berkasId: updated.id,
-        diubahOleh: auth.session.user?.username || 'admin',
-        peran: 'ADMIN',
-        posisiLama: existing.posisiAsli,
-        posisiBaru: updated.posisiAsli,
-        statusLama: existing.statusStandar,
-        statusBaru: updated.statusStandar,
-        keterangan: String(payload.mode || 'edit_berkas'),
-      }),
-    ]);
+        { status: 409, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    await logBerkasAudit({
+      berkasId: updated.id,
+      diubahOleh: actor,
+      peran: 'ADMIN',
+      posisiLama: existing.posisiAsli,
+      posisiBaru: updated.posisiAsli,
+      statusLama: existing.statusStandar,
+      statusBaru: updated.statusStandar,
+      keterangan: String(payload.mode || 'edit_berkas'),
+    });
 
     let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
-    let finalUpdated = updated;
-    if (state.config.googleSheet && isTwoWayAutoPushEnabled(state.config.googleSheet)) {
+    let finalUpdated = { ...updated, version: saveRes.version };
+    if (config.googleSheet && isTwoWayAutoPushEnabled(config.googleSheet)) {
       let fields: string[] | undefined;
       if (payload.mode === 'quick_posisi') {
         fields = ['posisiAsli', 'tanggalPosisiISO'];
@@ -194,7 +220,7 @@ export async function PATCH(
       }
 
       if (!fields || fields.length > 0) {
-        sheetSync = await syncUpdateBerkasToSheets(state.config.googleSheet, updated, {
+        sheetSync = await syncUpdateBerkasToSheets(config.googleSheet, finalUpdated, {
           prevBerkas: existing.berkas,
           prevNoBerkas: existing.noBerkas,
           prevTahun: existing.tahun,
@@ -204,9 +230,9 @@ export async function PATCH(
           fields,
         });
         const nextGsCfg = applySheetSyncMeta(
-          state.config.googleSheet,
+          config.googleSheet,
           sheetSync,
-          `Edit ${updated.berkas}`
+          `Edit ${finalUpdated.berkas}`
         );
         const nextSyncedConfig = {
           ...nextConfigBase,
@@ -216,27 +242,42 @@ export async function PATCH(
           sheetSync.ok &&
           sheetSync.action === 'updated' &&
           typeof sheetSync.rowExcel === 'number' &&
-          sheetSync.rowExcel !== updated.rowExcel;
+          sheetSync.rowExcel !== finalUpdated.rowExcel;
         if (rowExcelBerubah) {
-          finalUpdated = { ...updated, rowExcel: sheetSync.rowExcel };
-          const syncedList = nextList.map((b, i) => (i === idx ? finalUpdated : b));
-          await upsertSingleBerkas(finalUpdated, {
-            config: nextSyncedConfig,
-            daftarBerkas: syncedList,
-            riwayatUnggahan: state.riwayatUnggahan,
-          });
-        } else {
-          await saveConfigOnly(nextSyncedConfig);
+          finalUpdated = { ...finalUpdated, rowExcel: sheetSync.rowExcel };
+          const resynced = await upsertSingleBerkas(finalUpdated, { updatedBy: actor });
+          finalUpdated.version = resynced.version;
         }
+        await updateSyncRuntimeMeta(
+          {
+            lastPushText: nextGsCfg.terakhirKirim ?? null,
+            lastStatusMessage: nextGsCfg.statusSinkronTerakhir ?? null,
+          },
+          nextSyncedConfig
+        );
       }
     }
 
-    return NextResponse.json({ ok: true, berkas: finalUpdated, sheetSync });
-  } catch (err) {
+    logInfo('admin.berkas.updated', {
+      requestId,
+      actor,
+      id: finalUpdated.id,
+      berkas: finalUpdated.berkas,
+      mode: payload.mode || 'full',
+      sheetSyncOk: sheetSync.ok,
+    });
+
     return NextResponse.json(
-      { ok: false, message: err instanceof Error ? err.message : 'Gagal memperbarui berkas.' },
-      { status: 400 }
+      { ok: true, berkas: finalUpdated, sheetSync },
+      { headers: { 'Cache-Control': 'no-store' } }
     );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/berkas/[id]',
+      method: 'PATCH',
+      requestId,
+      fallbackMessage: 'Gagal memperbarui berkas.',
+    });
   }
 }
 
@@ -244,77 +285,94 @@ export async function DELETE(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
-  const { id } = await context.params;
-  const state = await loadServerState({ includeSnapshots: false });
-  const target = state.daftarBerkas.find((b) => b.id === id);
-  if (!target) {
-    return NextResponse.json(
-      { ok: false, message: 'Berkas tidak ditemukan.' },
-      { status: 404 }
-    );
-  }
+  try {
+    const { id: rawId } = await context.params;
+    const parsedId = berkasIdParamSchema.safeParse(rawId);
+    if (!parsedId.success) {
+      return NextResponse.json(
+        { ok: false, message: 'ID berkas tidak valid.' },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    const id = parsedId.data;
 
-  const sekarang = new Date();
-  const waktu = `${String(sekarang.getDate()).padStart(2, '0')} ${
-    BULAN_ID[sekarang.getMonth()]
-  } ${sekarang.getFullYear()}, ${String(sekarang.getHours()).padStart(2, '0')}:${String(
-    sekarang.getMinutes()
-  ).padStart(2, '0')} WIB`;
-  const idBaru = `v-${Date.now()}`;
-  const newSnapshot = {
-    id: idBaru,
-    waktu,
-    namaFile: `Cadangan Sebelum Hapus (${target.berkas})`,
-    pengunggah: `${AKUN_PERAN.ADMIN.nama} (Admin)`,
-    jumlahValid: state.daftarBerkas.length,
-    daftarBerkasSnapshot: structuredClone(state.daftarBerkas),
-  };
-  const combinedRiwayat = [newSnapshot, ...state.riwayatUnggahan];
-  const nextRiwayat = combinedRiwayat.slice(0, MAX_SNAPSHOTS);
-  const prunedSnapshotIds = combinedRiwayat.slice(MAX_SNAPSHOTS).map((s) => s.id);
+    const state = await loadServerState({ includeSnapshots: false, bypassCache: true });
+    const target = state.daftarBerkas.find((b) => b.id === id);
+    if (!target) {
+      return NextResponse.json(
+        { ok: false, message: 'Berkas tidak ditemukan.' },
+        { status: 404, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
-  const nextList = state.daftarBerkas.filter((b) => b.id !== id);
-  await Promise.all([
-    deleteSingleBerkas(
+    const waktu = formatWaktuWib(new Date());
+    const idBaru = `v-${Date.now()}`;
+    const newSnapshot = {
+      id: idBaru,
+      waktu,
+      namaFile: `Cadangan Sebelum Hapus (${target.berkas})`,
+      pengunggah: `${AKUN_PERAN.ADMIN.nama} (Admin)`,
+      jumlahValid: state.daftarBerkas.length,
+      daftarBerkasSnapshot: state.daftarBerkas,
+    };
+
+    const actor = auth.session.user?.username || 'admin';
+    await Promise.all([
+      deleteSingleBerkas(id, { newSnapshot, maxSnapshots: MAX_SNAPSHOTS }),
+      logBerkasAudit({
+        berkasId: target.id,
+        diubahOleh: actor,
+        peran: 'ADMIN',
+        posisiLama: target.posisiAsli,
+        statusLama: target.statusStandar,
+        keterangan: `Hapus berkas (${target.berkas})`,
+      }),
+    ]);
+
+    let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
+    if (state.config.googleSheet && isTwoWayAutoPushEnabled(state.config.googleSheet)) {
+      sheetSync = await syncDeleteBerkasFromSheets(state.config.googleSheet, target);
+      const nextGsCfg = applySheetSyncMeta(
+        state.config.googleSheet,
+        sheetSync,
+        `Hapus ${target.berkas}`
+      );
+      await updateSyncRuntimeMeta(
+        {
+          lastPushText: nextGsCfg.terakhirKirim ?? null,
+          lastStatusMessage: nextGsCfg.statusSinkronTerakhir ?? null,
+        },
+        { ...state.config, googleSheet: nextGsCfg }
+      );
+    }
+
+    logInfo('admin.berkas.deleted', {
+      requestId,
+      actor,
       id,
-      {
-        config: state.config,
-        daftarBerkas: nextList,
-        riwayatUnggahan: nextRiwayat,
-      },
-      { newSnapshot, prunedSnapshotIds }
-    ),
-    logBerkasAudit({
-      berkasId: target.id,
-      diubahOleh: auth.session.user?.username || 'admin',
-      peran: 'ADMIN',
-      posisiLama: target.posisiAsli,
-      statusLama: target.statusStandar,
-      keterangan: 'Hapus berkas',
-    }),
-  ]);
+      berkas: target.berkas,
+      sheetSyncOk: sheetSync.ok,
+    });
 
-  let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
-  if (state.config.googleSheet && isTwoWayAutoPushEnabled(state.config.googleSheet)) {
-    sheetSync = await syncDeleteBerkasFromSheets(state.config.googleSheet, target);
-    const nextGsCfg = applySheetSyncMeta(
-      state.config.googleSheet,
-      sheetSync,
-      `Hapus ${target.berkas}`
+    return NextResponse.json(
+      {
+        ok: true,
+        deletedId: id,
+        versiUnggahanAktif: state.config.versiUnggahanAktif,
+        sheetSync,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
     );
-    await saveConfigOnly({
-      ...state.config,
-      googleSheet: nextGsCfg,
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/berkas/[id]',
+      method: 'DELETE',
+      requestId,
+      fallbackMessage: 'Gagal menghapus berkas.',
     });
   }
-
-  return NextResponse.json({
-    ok: true,
-    deletedId: id,
-    versiUnggahanAktif: state.config.versiUnggahanAktif,
-    sheetSync,
-  });
 }

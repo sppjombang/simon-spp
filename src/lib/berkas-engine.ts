@@ -7,6 +7,12 @@ import {
   STATUS_STANDAR_LIST,
   STATUS_TUNTAS_SET,
 } from '@/data/constants';
+import { downloadWorkbookXlsx } from '@/lib/excel-io';
+import {
+  hitungSelisihHariKeHariIniWib,
+  tahunSaatIniWib,
+  tanggalHariIniWibISO,
+} from '@/lib/time-wib';
 import type {
   AliasPetugas,
   AnalisisBerkasGanda,
@@ -130,9 +136,14 @@ export function cocokFilterVerifikasiKorsub(b: BerkasRecord, filter: string): bo
   }
 }
 
+const ringkasanKorsubCache = new WeakMap<BerkasRecord[], RingkasanFilterKorsub>();
+
 export function hitungRingkasanFilterKorsub(
   daftarBerkas: BerkasRecord[]
 ): RingkasanFilterKorsub {
+  const cached = ringkasanKorsubCache.get(daftarBerkas);
+  if (cached) return cached;
+
   let tematik = 0;
   let survei = 0;
 
@@ -141,10 +152,12 @@ export function hitungRingkasanFilterKorsub(
     if (String(b.korsubSurveiISO || '').trim()) survei += 1;
   }
 
-  return {
+  const result: RingkasanFilterKorsub = {
     tematik,
     survei,
   };
+  ringkasanKorsubCache.set(daftarBerkas, result);
+  return result;
 }
 
 export function bersihkanNilaiExcel(val: unknown): string {
@@ -303,8 +316,7 @@ export function formatTanggalExport(val: string | null | undefined): string {
 }
 
 export function tanggalHariIniISO(): string {
-  const s = new Date();
-  return `${s.getFullYear()}-${String(s.getMonth() + 1).padStart(2, '0')}-${String(s.getDate()).padStart(2, '0')}`;
+  return tanggalHariIniWibISO();
 }
 
 export function isoKeDdMmYyyy(iso: string | null | undefined): string {
@@ -343,7 +355,7 @@ export function parseTanggalExcelAtauTeks(rawVal: unknown): {
   janggal: boolean;
   alasan: string;
 } {
-  const batasTahunMaks = new Date().getFullYear();
+  const batasTahunMaks = tahunSaatIniWib();
   if (rawVal === null || rawVal === undefined || rawVal === '') {
     return { iso: null, teks: '-', janggal: false, alasan: '' };
   }
@@ -432,14 +444,7 @@ export function parseTanggalExcelAtauTeks(rawVal: unknown): {
 }
 
 export function hitungLamaHari(tanggalISO: string | null | undefined): number | null {
-  if (!adalahTanggalISOValid(tanggalISO)) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tanggalISO);
-  if (!m) return null;
-  const tgl = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  if (isNaN(tgl.getTime())) return null;
-  const sekarang = new Date();
-  const hariIni = new Date(sekarang.getFullYear(), sekarang.getMonth(), sekarang.getDate());
-  return Math.floor((hariIni.getTime() - tgl.getTime()) / 86400000);
+  return hitungSelisihHariKeHariIniWib(tanggalISO);
 }
 
 export function bangunTahapanDariFieldTanggal(
@@ -522,7 +527,7 @@ export function evaluasiBerkasDenganAturan(
     : item.tanggalPosisiISO || item.tanggalPosisiTeks || '-';
   const berkas = `${item.noBerkas}/${item.tahun}`;
 
-  const batasTahunMaks = new Date().getFullYear();
+  const batasTahunMaks = tahunSaatIniWib();
   const thNum = Number(item.tahun);
   const tahunJanggal =
     !/^\d{4}$/.test(String(item.tahun || '')) || thNum < 2015 || thNum > batasTahunMaks;
@@ -1218,7 +1223,7 @@ export function analisisKondisiBerkas(berkas: BerkasRecord): AnalisisKondisiBerk
       });
     }
 
-    const batasTahunMaks = new Date().getFullYear();
+    const batasTahunMaks = tahunSaatIniWib();
     daftarKolomTanggal.forEach((kol) => {
       const v = String(kol.val || '').trim();
       if (!v) {
@@ -1710,7 +1715,7 @@ export function analisisMatrixSheet(
     };
   }
 
-  const batasTahunMaks = new Date().getFullYear();
+  const batasTahunMaks = tahunSaatIniWib();
   let barisKosongDilewati = 0;
   let barisErrorDilewati = 0;
   const petaBerkas = new Map<string, { terpilih: BerkasRecord; kemunculan: BerkasRecord[] }>();
@@ -2022,12 +2027,9 @@ export async function eksporKeExcelOpname(
     return row;
   });
 
-  const XLSX = await import('xlsx');
-  const ws = XLSX.utils.aoa_to_sheet([headerRow, ...aoaRows]);
-
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'OPNAME');
-  XLSX.writeFile(wb, 'Opname_Berkas_SP_2026_Update.xlsx');
+  await downloadWorkbookXlsx('Opname_Berkas_SP_2026_Update.xlsx', [
+    { name: 'OPNAME', rows: [headerRow, ...aoaRows] },
+  ]);
   return data.length;
 }
 
@@ -2160,7 +2162,12 @@ export interface RekapOpnameRingkasan {
   rekapDesa: RekapDesaItem[];
 }
 
+const rekapOpnameCache = new WeakMap<BerkasRecord[], RekapOpnameRingkasan>();
+
 export function hitungRekapOpname(daftarBerkas: BerkasRecord[]): RekapOpnameRingkasan {
+  const cached = rekapOpnameCache.get(daftarBerkas);
+  if (cached) return cached;
+
   const mapPU = new Map<string, Omit<RekapPetugasItem, 'persenTuntas'>>();
   const mapPG = new Map<string, Omit<RekapPetugasItem, 'persenTuntas'>>();
   const mapPerm = new Map<string, Omit<RekapPermohonanItem, 'persenTuntas'>>();
@@ -2373,7 +2380,7 @@ export function hitungRekapOpname(daftarBerkas: BerkasRecord[]): RekapOpnameRing
     (a, b) => b.belumSetorPU - a.belumSetorPU || b.aktif - a.aktif || b.total - a.total
   );
 
-  return {
+  const result: RekapOpnameRingkasan = {
     belumSetorPU,
     prosesPG,
     antreKorsub,
@@ -2386,15 +2393,15 @@ export function hitungRekapOpname(daftarBerkas: BerkasRecord[]): RekapOpnameRing
     rekapKecamatan,
     rekapDesa,
   };
+  rekapOpnameCache.set(daftarBerkas, result);
+  return result;
 }
 
 export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promise<void> {
   const rekap = hitungRekapOpname(daftarBerkas);
-  const XLSX = await import('xlsx');
-  const wb = XLSX.utils.book_new();
 
   // Sheet 1: Rekap PU (Pengganti Live View & Setoran Berkas PU)
-  const aoaPU = [
+  const aoaPU: (string | number)[][] = [
     [
       'No',
       'Nama PU',
@@ -2416,10 +2423,9 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
       `${r.persenTuntas}%`,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaPU), 'Rekap PU');
 
   // Sheet 2: Rekap PG (Pengganti Live View & Setoran Berkas PG)
-  const aoaPG = [
+  const aoaPG: (string | number)[][] = [
     [
       'No',
       'Nama PG',
@@ -2441,10 +2447,9 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
       `${r.persenTuntas}%`,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaPG), 'Rekap PG');
 
   // Sheet 3: Rekap Jenis Permohonan (Pengganti Sheet REKAP)
-  const aoaPerm = [
+  const aoaPerm: (string | number)[][] = [
     [
       'No',
       'Jenis Permohonan',
@@ -2464,10 +2469,9 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
       `${r.persenTuntas}%`,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaPerm), 'Rekap Permohonan');
 
   // Sheet 4: Ringkasan Bottleneck Tahapan
-  const aoaTahap = [
+  const aoaTahap: (string | number)[][] = [
     ['Tahapan / Kondisi Antrean', 'Jumlah Berkas Belum Tuntas'],
     ['1. SPK & Pengukuran (PU) — Belum Setor PU', rekap.belumSetorPU],
     ['2. Pemetaan (PG) — Proses PG / Entry SU', rekap.prosesPG],
@@ -2475,10 +2479,9 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
     ['4. Pemeriksaan & Persetujuan Kasi — Sudah Korsub, Belum Kasi', rekap.antreKasi],
     ['5. Siap Kirim — Pak Hari Purwanto, SP BA, & 307', rekap.kasiBelumSelesai],
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaTahap), 'Antrean Tahapan');
 
   // Sheet 5: Rekap Wilayah per Kecamatan
-  const aoaKec = [
+  const aoaKec: (string | number)[][] = [
     [
       'No',
       'Kecamatan',
@@ -2502,10 +2505,9 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
       `${r.persenTuntas}%`,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaKec), 'Rekap Kecamatan');
 
   // Sheet 6: Rekap Wilayah per Desa
-  const aoaDesa = [
+  const aoaDesa: (string | number)[][] = [
     [
       'No',
       'Desa',
@@ -2529,7 +2531,13 @@ export async function eksporRekapMultiSheet(daftarBerkas: BerkasRecord[]): Promi
       `${r.persenTuntas}%`,
     ]),
   ];
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoaDesa), 'Rekap Desa');
 
-  XLSX.writeFile(wb, 'Rekap_Tunggakan_OPNAME_SIMON_SPP.xlsx');
+  await downloadWorkbookXlsx('Rekap_Tunggakan_OPNAME_SIMON_SPP.xlsx', [
+    { name: 'Rekap PU', rows: aoaPU },
+    { name: 'Rekap PG', rows: aoaPG },
+    { name: 'Rekap Permohonan', rows: aoaPerm },
+    { name: 'Antrean Tahapan', rows: aoaTahap },
+    { name: 'Rekap Kecamatan', rows: aoaKec },
+    { name: 'Rekap Desa', rows: aoaDesa },
+  ]);
 }

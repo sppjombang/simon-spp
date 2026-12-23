@@ -13,47 +13,59 @@ import {
   parseAppsScriptWebAppUrl,
   parseGoogleSheetsUrl,
 } from '@/lib/google-sheets-url';
-import { buildShellMeta, loadServerState, saveConfigOnly } from '@/lib/server-store';
+import { createRequestId, logInfo, safeApiError } from '@/lib/logger';
+import {
+  buildShellMeta,
+  getConfigOnly,
+  loadServerState,
+  logBerkasAudit,
+  saveConfigOnly,
+  updateSyncRuntimeMeta,
+} from '@/lib/server-store';
+import {
+  parseJsonWithLimit,
+  sheetsActionPostSchema,
+  sheetsConfigPutSchema,
+} from '@/lib/validation';
 import type { GoogleSheetConfig } from '@/types/simon';
 
+export const maxDuration = 60;
+
 export async function GET(request: Request) {
-  const auth = await requireAdmin(request);
-  if (!auth.ok) return auth.response;
-
-  const state = await loadServerState({ includeSnapshots: false });
-  return NextResponse.json(
-    {
-      ok: true,
-      googleSheet: state.config.googleSheet ?? null,
-      laporanSyncTerakhir: state.config.laporanSyncTerakhir ?? null,
-    },
-    { headers: { 'Cache-Control': 'no-store' } }
-  );
-}
-
-export async function PUT(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const body = (await request.json().catch(() => null)) as {
-      clear?: boolean;
-      mode?: 'ONE_WAY_URL' | 'TWO_WAY_APPS_SCRIPT';
-      url?: string;
-      appsScriptUrl?: string;
-      bridgeToken?: string;
-      autoPushKelola?: boolean;
-      autoSyncEnabled?: boolean;
-      autoSyncIntervalMinutes?: number;
-      namaSheet?: string;
-    } | null;
+    const config = await getConfigOnly();
+    return NextResponse.json(
+      {
+        ok: true,
+        googleSheet: config.googleSheet ?? null,
+        laporanSyncTerakhir: config.laporanSyncTerakhir ?? null,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (err) {
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets',
+      method: 'GET',
+      requestId,
+      fallbackMessage: 'Gagal memuat konfigurasi Google Sheets.',
+    });
+  }
+}
 
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json(
-        { ok: false, message: 'Payload konfigurasi Google Sheets tidak valid.' },
-        { status: 400 }
-      );
-    }
+export async function PUT(request: Request) {
+  const requestId = createRequestId();
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const { data: body } = await parseJsonWithLimit(request, sheetsConfigPutSchema, {
+      maxBytes: 32 * 1024,
+      invalidMessage: 'Payload konfigurasi Google Sheets tidak valid.',
+    });
 
     const state = await loadServerState({ includeSnapshots: false });
     const prevConfig = state.config.googleSheet;
@@ -68,11 +80,18 @@ export async function PUT(request: Request) {
       Number.isFinite(rawInterval) && rawInterval >= 1
         ? Math.min(1440, Math.round(rawInterval))
         : prevConfig?.autoSyncIntervalMinutes ?? 15;
+    const actor = auth.session.user?.username || 'admin';
 
-      if (body.clear === true) {
+    if (body.clear === true) {
       const nextConfig = { ...state.config };
       delete nextConfig.googleSheet;
       await saveConfigOnly(nextConfig);
+      await logBerkasAudit({
+        berkasId: 'CONFIG_SHEETS',
+        diubahOleh: actor,
+        peran: 'ADMIN',
+        keterangan: 'Hapus konfigurasi koneksi Google Sheets',
+      });
       return NextResponse.json(
         { ok: true, googleSheet: null, shellMeta: buildShellMeta({ ...state, config: nextConfig }) },
         { headers: { 'Cache-Control': 'no-store' } }
@@ -94,7 +113,11 @@ export async function PUT(request: Request) {
         delete nextConfig.googleSheet;
         await saveConfigOnly(nextConfig);
         return NextResponse.json(
-          { ok: true, googleSheet: null, shellMeta: buildShellMeta({ ...state, config: nextConfig }) },
+          {
+            ok: true,
+            googleSheet: null,
+            shellMeta: buildShellMeta({ ...state, config: nextConfig }),
+          },
           { headers: { 'Cache-Control': 'no-store' } }
         );
       }
@@ -103,7 +126,7 @@ export async function PUT(request: Request) {
       if (!parsedScript.ok) {
         return NextResponse.json(
           { ok: false, message: parsedScript.message },
-          { status: 400 }
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
         );
       }
 
@@ -114,7 +137,7 @@ export async function PUT(request: Request) {
             message:
               'Token rahasia bridge wajib diisi minimal 8 karakter agar koneksi 2 arah aman.',
           },
-          { status: 400 }
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
         );
       }
 
@@ -152,6 +175,7 @@ export async function PUT(request: Request) {
         googleSheet: nextGoogleSheet,
       };
       await saveConfigOnly(nextConfig);
+      logInfo('admin.sheets_config.saved', { requestId, actor, mode });
 
       return NextResponse.json(
         {
@@ -176,7 +200,10 @@ export async function PUT(request: Request) {
 
     const parsed = parseGoogleSheetsUrl(url);
     if (!parsed.ok) {
-      return NextResponse.json({ ok: false, message: parsed.message }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, message: parsed.message },
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     const nextGoogleSheet: GoogleSheetConfig = {
@@ -206,6 +233,7 @@ export async function PUT(request: Request) {
       googleSheet: nextGoogleSheet,
     };
     await saveConfigOnly(nextConfig);
+    logInfo('admin.sheets_config.saved', { requestId, actor, mode });
 
     return NextResponse.json(
       {
@@ -216,43 +244,25 @@ export async function PUT(request: Request) {
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Gagal menyimpan konfigurasi Google Sheets.',
-      },
-      { status: 500 }
-    );
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets',
+      method: 'PUT',
+      requestId,
+      fallbackMessage: 'Gagal menyimpan konfigurasi Google Sheets.',
+    });
   }
 }
 
 export async function POST(request: Request) {
+  const requestId = createRequestId();
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
 
   try {
-    const body = (await request.json().catch(() => null)) as {
-      action?: 'ping' | 'pull';
-      mode?: 'ONE_WAY_URL' | 'TWO_WAY_APPS_SCRIPT';
-      url?: string;
-      appsScriptUrl?: string;
-      bridgeToken?: string;
-      autoPushKelola?: boolean;
-      autoSyncEnabled?: boolean;
-      autoSyncIntervalMinutes?: number;
-      namaSheet?: string;
-      simpanLink?: boolean;
-    } | null;
-
-    if (!body || typeof body !== 'object') {
-      return NextResponse.json(
-        { ok: false, message: 'Payload permintaan Google Sheets tidak valid.' },
-        { status: 400 }
-      );
-    }
+    const { data: body } = await parseJsonWithLimit(request, sheetsActionPostSchema, {
+      maxBytes: 32 * 1024,
+      invalidMessage: 'Payload permintaan Google Sheets tidak valid.',
+    });
 
     if (
       body.action === 'ping' ||
@@ -260,8 +270,8 @@ export async function POST(request: Request) {
       body.mode === 'TWO_WAY_APPS_SCRIPT'
     ) {
       const action = body.action || 'pull';
-      const state = await loadServerState({ includeSnapshots: false });
-      const prevCfg = state.config.googleSheet;
+      const config = await getConfigOnly();
+      const prevCfg = config.googleSheet;
 
       const rawScriptUrl =
         typeof body.appsScriptUrl === 'string' && body.appsScriptUrl.trim()
@@ -280,7 +290,7 @@ export async function POST(request: Request) {
       if (!parsedScript.ok) {
         return NextResponse.json(
           { ok: false, message: parsedScript.message },
-          { status: 400 }
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
         );
       }
       if (rawToken.length < 8) {
@@ -289,7 +299,7 @@ export async function POST(request: Request) {
             ok: false,
             message: 'Token rahasia bridge minimal 8 karakter wajib diisi.',
           },
-          { status: 400 }
+          { status: 400, headers: { 'Cache-Control': 'no-store' } }
         );
       }
 
@@ -304,7 +314,7 @@ export async function POST(request: Request) {
         if (!resPing.ok) {
           return NextResponse.json(
             { ok: false, message: resPing.message },
-            { status: resPing.status || 502 }
+            { status: resPing.status || 502, headers: { 'Cache-Control': 'no-store' } }
           );
         }
         return NextResponse.json(
@@ -324,11 +334,12 @@ export async function POST(request: Request) {
         if (!resPull.ok) {
           return NextResponse.json(
             { ok: false, message: resPull.message },
-            { status: resPull.status || 502 }
+            { status: resPull.status || 502, headers: { 'Cache-Control': 'no-store' } }
           );
         }
 
         const syncedAt = formatWaktuWib(new Date());
+        const statusMsg = `Tarik pratinjau dari "${resPull.sheetName}" (${syncedAt})`;
         let savedCfg: GoogleSheetConfig | undefined = prevCfg;
 
         if (body.simpanLink !== false) {
@@ -359,12 +370,12 @@ export async function POST(request: Request) {
               : {}),
             terakhirTarik: syncedAt,
             ...(prevCfg?.terakhirKirim ? { terakhirKirim: prevCfg.terakhirKirim } : {}),
-            statusSinkronTerakhir: `Tarik pratinjau dari "${resPull.sheetName}" (${syncedAt})`,
+            statusSinkronTerakhir: statusMsg,
           };
-          await saveConfigOnly({
-            ...state.config,
-            googleSheet: savedCfg,
-          });
+          await Promise.all([
+            saveConfigOnly({ ...config, googleSheet: savedCfg }),
+            updateSyncRuntimeMeta({ lastPullText: syncedAt, lastStatusMessage: statusMsg }),
+          ]);
         }
 
         return NextResponse.json(
@@ -386,7 +397,7 @@ export async function POST(request: Request) {
           ok: false,
           message: 'Aksi kirim massal ke Google Sheets sudah dinonaktifkan.',
         },
-        { status: 400 }
+        { status: 400, headers: { 'Cache-Control': 'no-store' } }
       );
     }
 
@@ -402,7 +413,7 @@ export async function POST(request: Request) {
             ...(fetchErr.code ? { code: fetchErr.code } : {}),
             message: fetchErr.message,
           },
-          { status: fetchErr.status }
+          { status: fetchErr.status, headers: { 'Cache-Control': 'no-store' } }
         );
       }
       throw fetchErr;
@@ -411,8 +422,8 @@ export async function POST(request: Request) {
     const { buffer: buf, displayFileName, cleanedUrl, terakhirTarik } = fetched;
 
     if (body.simpanLink !== false) {
-      const state = await loadServerState({ includeSnapshots: false });
-      const prevCfg = state.config.googleSheet;
+      const config = await getConfigOnly();
+      const prevCfg = config.googleSheet;
       const nextGoogleSheet: GoogleSheetConfig = {
         ...(prevCfg?.appsScriptUrl ? { appsScriptUrl: prevCfg.appsScriptUrl } : {}),
         ...(prevCfg?.bridgeToken ? { bridgeToken: prevCfg.bridgeToken } : {}),
@@ -439,10 +450,10 @@ export async function POST(request: Request) {
           : {}),
         terakhirTarik,
       };
-      await saveConfigOnly({
-        ...state.config,
-        googleSheet: nextGoogleSheet,
-      });
+      await Promise.all([
+        saveConfigOnly({ ...config, googleSheet: nextGoogleSheet }),
+        updateSyncRuntimeMeta({ lastPullText: terakhirTarik }),
+      ]);
     }
 
     return new NextResponse(buf, {
@@ -458,15 +469,11 @@ export async function POST(request: Request) {
       },
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        ok: false,
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Terjadi kesalahan saat menarik data dari Google Sheets.',
-      },
-      { status: 500 }
-    );
+    return safeApiError(err, {
+      route: '/api/admin/unggah/sheets',
+      method: 'POST',
+      requestId,
+      fallbackMessage: 'Terjadi kesalahan saat menarik data dari Google Sheets.',
+    });
   }
 }
