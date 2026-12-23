@@ -125,6 +125,12 @@ export const NimbusIcons = {
       <circle cx="16" cy="17.5" r="2" />
     </>
   ),
+  map: I(
+    <>
+      <path d="M9 4.5 3.5 7v12.5L9 17l6 2.5 5.5-2.5V4.5L15 7Z" />
+      <path d="M9 4.5V17M15 7v12.5" />
+    </>
+  ),
 };
 
 const DEFAULT_ITEMS: LiquidNavItem[] = [

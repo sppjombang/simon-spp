@@ -22,6 +22,7 @@ interface RekapViewProps {
   onLihatBerkasPG: (namaPG: string) => void;
   onLihatBerkasPermohonan: (permohonan: string) => void;
   onLihatBerkasWilayah: (kecamatan: string, desa?: string) => void;
+  onBukaPetaWilayah?: (kecamatan?: string, desa?: string) => void;
   onLihatTahapan: (kodeTahapan: string) => void;
   onToast: (msg: string) => void;
 }
@@ -35,6 +36,7 @@ export default function RekapView({
   onLihatBerkasPG,
   onLihatBerkasPermohonan,
   onLihatBerkasWilayah,
+  onBukaPetaWilayah,
   onLihatTahapan,
   onToast,
 }: RekapViewProps) {
@@ -882,6 +884,30 @@ export default function RekapView({
                 >
                   {`Per Desa (${rekap.rekapDesa.length})`}
                 </button>
+                {onBukaPetaWilayah && (
+                  <button
+                    type="button"
+                    id="btn-buka-peta-spasial"
+                    onClick={() => onBukaPetaWilayah()}
+                    className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-brand-blue hover:bg-brand-blueDark text-white inline-flex items-center gap-1.5 shadow-xs transition-smooth"
+                  >
+                    <svg
+                      className="w-3.5 h-3.5 shrink-0"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M9 4.5 3.5 7v12.5L9 17l6 2.5 5.5-2.5V4.5L15 7Z"
+                      />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 4.5V17M15 7v12.5" />
+                    </svg>
+                    <span>Peta Spasial</span>
+                  </button>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">

@@ -15,6 +15,7 @@ export type HalamanAktif =
   | 'beranda'
   | 'pantau'
   | 'rekap'
+  | 'peta'
   | 'grafik'
   | 'kelola'
   | 'unggah'
@@ -325,4 +326,80 @@ export interface PersistedAppState {
   config: SimonConfig;
   daftarBerkas: BerkasRecord[];
   riwayatUnggahan: RiwayatUnggahanItem[];
+}
+
+export type MetrikPeta =
+  | 'total'
+  | 'aktif'
+  | 'belumSetorPU'
+  | 'lebih14'
+  | 'persenTuntas'
+  | 'anomali';
+
+export type LevelPeta = 'DESA' | 'KECAMATAN';
+
+export interface FiturDesaMeta {
+  id: string;
+  kodeDesa: string;
+  kodeKec: string;
+  desa: string;
+  kecamatan: string;
+  key: string;
+  isKawasanHutan?: boolean;
+}
+
+export interface PetugasSpasialRingkas {
+  nama: string;
+  total: number;
+  aktif: number;
+  belumSetor: number;
+}
+
+export interface AgregasiWilayahSpasial {
+  key: string;
+  desa: string;
+  kecamatan: string;
+  kodeDesa?: string;
+  isKawasanHutan?: boolean;
+  /** Nilai `desa` yang paling sering muncul di data berkas (untuk parameter filter `/pantau`). */
+  queryDesa: string;
+  total: number;
+  selesai: number;
+  aktif: number;
+  belumSetorPU: number;
+  prosesPG: number;
+  verifikasiKorsub: number;
+  antreKasi: number;
+  kasiBelumSelesai: number;
+  lebih14: number;
+  anomali: number;
+  persenTuntas: number;
+  perStatus: Record<string, number>;
+  topPU: PetugasSpasialRingkas[];
+  topPG: PetugasSpasialRingkas[];
+  jumlahDesa?: number;
+  desaBerberkas?: number;
+}
+
+export interface BerkasBelumTerpetakanGroup {
+  pairKey: string;
+  kecamatan: string;
+  desa: string;
+  jumlah: number;
+  saran: string;
+  contohNoBerkas: string[];
+}
+
+export interface RingkasanSpasialKabupaten {
+  totalBerkas: number;
+  totalTerpetakan: number;
+  totalBelumTerpetakan: number;
+  totalDesaResmi: number;
+  desaBerberkas: number;
+  kecamatanBerberkas: number;
+  perDesa: Map<string, AgregasiWilayahSpasial>;
+  perKecamatan: Map<string, AgregasiWilayahSpasial>;
+  daftarDesa: AgregasiWilayahSpasial[];
+  daftarKecamatan: AgregasiWilayahSpasial[];
+  belumTerpetakan: BerkasBelumTerpetakanGroup[];
 }

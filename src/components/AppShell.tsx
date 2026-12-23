@@ -34,6 +34,7 @@ const ROUTE_MAP: Record<HalamanAktif, string> = {
   beranda: '/',
   pantau: '/pantau',
   rekap: '/rekap',
+  peta: '/peta',
   grafik: '/grafik',
   kelola: '/admin/kelola',
   unggah: '/admin/unggah',
@@ -49,6 +50,7 @@ function pathnameToHalaman(pathname: string): HalamanAktif {
   if (pathname.startsWith('/admin/grafik')) return 'grafik';
   if (pathname.startsWith('/pantau')) return 'pantau';
   if (pathname.startsWith('/rekap')) return 'rekap';
+  if (pathname.startsWith('/peta')) return 'peta';
   if (pathname.startsWith('/grafik')) return 'grafik';
   if (pathname.startsWith('/admin/kelola')) return 'kelola';
   if (pathname.startsWith('/admin/unggah')) return 'unggah';
@@ -267,8 +269,14 @@ export default function AppShell({
   useEffect(() => {
     const routes =
       peran === 'ADMIN'
-        ? ['/admin/beranda', '/admin/pantau', '/admin/rekap', '/admin/grafik', '/admin/kelola']
-        : ['/', '/pantau', '/rekap', '/grafik'];
+        ? [
+            '/admin/beranda',
+            '/admin/pantau',
+            '/admin/rekap',
+            '/admin/grafik',
+            '/admin/kelola',
+          ]
+        : ['/', '/pantau', '/rekap', '/peta', '/grafik'];
     routes.forEach((route) => {
       router.prefetch(route);
     });

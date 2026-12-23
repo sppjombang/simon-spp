@@ -144,6 +144,16 @@ export default function TopHeader({
         icon: NimbusIcons.rekap,
         fx: 'wave',
       },
+      ...(!adalahAdmin
+        ? [
+            {
+              id: 'top-nav-peta',
+              label: 'Peta Desa',
+              icon: NimbusIcons.map,
+              fx: 'pop' as const,
+            },
+          ]
+        : []),
       {
         id: 'top-nav-grafik',
         label: 'Grafik & Tren',
@@ -191,13 +201,21 @@ export default function TopHeader({
   }, [adalahAdmin, activeDropdownItem, adminMenuOpen]);
 
   const activeLiquidIndex = useMemo(() => {
-    if (adalahAdmin && adminMenuOpen) return 5;
+    if (adalahAdmin) {
+      if (adminMenuOpen) return 5;
+      if (effectiveHalaman === 'beranda') return 0;
+      if (effectiveHalaman === 'pantau') return 1;
+      if (effectiveHalaman === 'rekap') return 2;
+      if (effectiveHalaman === 'grafik') return 3;
+      if (effectiveHalaman === 'kelola') return 4;
+      if (activeDropdownItem) return 5;
+      return 0;
+    }
     if (effectiveHalaman === 'beranda') return 0;
     if (effectiveHalaman === 'pantau') return 1;
     if (effectiveHalaman === 'rekap') return 2;
-    if (effectiveHalaman === 'grafik') return 3;
-    if (adalahAdmin && effectiveHalaman === 'kelola') return 4;
-    if (adalahAdmin && activeDropdownItem) return 5;
+    if (effectiveHalaman === 'peta') return 3;
+    if (effectiveHalaman === 'grafik') return 4;
     return 0;
   }, [adalahAdmin, adminMenuOpen, effectiveHalaman, activeDropdownItem]);
 
@@ -249,19 +267,29 @@ export default function TopHeader({
       navigateWithLiquidLead('rekap');
       return;
     }
-    if (index === 3) {
-      navigateWithLiquidLead('grafik');
-      return;
-    }
-    if (adalahAdmin && index === 4) {
-      navigateWithLiquidLead('kelola');
-      return;
-    }
-    if (adalahAdmin && index === 5) {
-      if (!adminMenuOpen && anomaliOpen) {
-        onToggleAnomali();
+    if (adalahAdmin) {
+      if (index === 3) {
+        navigateWithLiquidLead('grafik');
+        return;
       }
-      setAdminMenuOpen((prev) => !prev);
+      if (index === 4) {
+        navigateWithLiquidLead('kelola');
+        return;
+      }
+      if (index === 5) {
+        if (!adminMenuOpen && anomaliOpen) {
+          onToggleAnomali();
+        }
+        setAdminMenuOpen((prev) => !prev);
+      }
+      return;
+    }
+    if (index === 3) {
+      navigateWithLiquidLead('peta');
+      return;
+    }
+    if (index === 4) {
+      navigateWithLiquidLead('grafik');
     }
   };
 

@@ -132,6 +132,17 @@ export default function RekapPageClient({
         params.set('urut', 'TERLAMA_POSISI');
         router.push(`${pantauBase}?${params.toString()}`);
       }}
+      onBukaPetaWilayah={
+        pantauBase.startsWith('/admin')
+          ? undefined
+          : (kec, desa) => {
+              const params = new URLSearchParams();
+              if (kec && kec !== 'TANPA KECAMATAN') params.set('kecamatan', kec);
+              if (desa && desa !== 'TANPA DESA') params.set('desa', desa);
+              const qs = params.toString();
+              router.push(qs ? `/peta?${qs}` : '/peta');
+            }
+      }
       onLihatTahapan={(kodeTahapan) => {
         router.push(
           `${pantauBase}?kondisi=${encodeURIComponent(kodeTahapan)}&urut=TERLAMA_POSISI`
