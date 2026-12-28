@@ -20,6 +20,7 @@ export type HalamanAktif =
   | 'kelola'
   | 'unggah'
   | 'riwayat'
+  | 'perubahan'
   | 'atur'
   | 'kolom';
 export type ModeImpor = 'GANTI_PENUH' | 'GABUNG';
@@ -402,4 +403,103 @@ export interface RingkasanSpasialKabupaten {
   daftarDesa: AgregasiWilayahSpasial[];
   daftarKecamatan: AgregasiWilayahSpasial[];
   belumTerpetakan: BerkasBelumTerpetakanGroup[];
+}
+
+export type AksiPerubahanKelola = 'TAMBAH' | 'UBAH' | 'HAPUS';
+
+export type ModeUbahKelola =
+  | 'edit_berkas'
+  | 'quick_posisi'
+  | 'quick_tanggal'
+  | 'quick_keterangan';
+
+export interface FieldDiffItem {
+  field: string;
+  label: string;
+  lama: string;
+  baru: string;
+}
+
+export interface PerbandinganFieldRow extends FieldDiffItem {
+  berubah: boolean;
+}
+
+export interface BerkasAuditSnapshot {
+  id: string;
+  rowExcel?: number;
+  noBerkas: string;
+  tahun: string;
+  berkas: string;
+  noBerkasUkur: string;
+  nonUkur: string;
+  nama: string;
+  desa: string;
+  kecamatanAsli: string;
+  kecamatan: string;
+  permohonan: string;
+  namaPU: string;
+  tglSPKISO: string;
+  tglSetorPUISO: string;
+  namaPG: string;
+  korsubTematikISO: string;
+  korsubSurveiISO: string;
+  kasiISO: string;
+  posisiAsli: string;
+  statusStandar: string;
+  petugas: string;
+  tanggalPosisiISO: string | null;
+  tanggalPosisiTeks: string;
+  keterangan: string;
+  alihmediaSU: string;
+}
+
+export interface DetailPerubahanKelola {
+  mode?: ModeUbahKelola;
+  fields: FieldDiffItem[];
+  ringkasan?: Record<string, string>;
+  snapshotSebelum?: BerkasAuditSnapshot | null;
+  snapshotSesudah?: BerkasAuditSnapshot | null;
+  isUndo?: boolean;
+  undoFromAuditId?: number;
+  undoneAtISO?: string;
+  undoneBy?: string;
+  undoAuditId?: number;
+}
+
+export interface RiwayatPerubahanItem {
+  id: number;
+  berkasId: string;
+  berkasLabel: string;
+  namaPemohon: string;
+  wilayah: string;
+  aksi: AksiPerubahanKelola;
+  diubahOleh: string;
+  posisiLama: string | null;
+  posisiBaru: string | null;
+  statusLama: string | null;
+  statusBaru: string | null;
+  keterangan: string;
+  tanggalWib: string;
+  waktuISO: string;
+  jamWib: string;
+  bisaUndo: boolean;
+  jumlahPerubahanHariIni: number;
+  detailPerubahan: DetailPerubahanKelola;
+}
+
+export interface RingkasanPerubahanHari {
+  tanggalWib: string;
+  total: number;
+  berkasUnik: number;
+  ditambah: number;
+  diubah: number;
+  dihapus: number;
+}
+
+export interface RingkasanPerubahanPeriode {
+  total: number;
+  berkasUnik: number;
+  ditambah: number;
+  diubah: number;
+  dihapus: number;
 }

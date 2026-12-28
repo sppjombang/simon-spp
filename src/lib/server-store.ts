@@ -1,7 +1,7 @@
 import 'server-only';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ilike, inArray, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { MAX_SNAPSHOTS } from '@/data/constants';
 import { getDb, withDbTransaction, type SimonDb, type SimonTxDb } from '@/db';
 import {
@@ -12,6 +12,12 @@ import {
   syncState,
 } from '@/db/schema';
 import { evaluasiBerkasDenganAturan, evaluasiSemuaBerkas, hitungStatistikData } from '@/lib/berkas-engine';
+import {
+  dapatDiUndo,
+  normalisasiDetailPerubahan,
+  RETENSI_RIWAYAT_HARI,
+  SUMBER_AUDIT_KELOLA,
+} from '@/lib/change-diff';
 import { decryptSecretAtRest, encryptSecretAtRest } from '@/lib/crypto-secret';
 import { getDatabaseUrl, isProductionRuntime } from '@/lib/env';
 import { DatabaseUnavailableError, logError, logWarn } from '@/lib/logger';
@@ -29,11 +35,17 @@ import {
   migrasiLaporanSync,
   migrasiTampilanKolomUser,
 } from '@/lib/storage';
+import { batasRetensiAuditWib, formatJamWib, tanggalHariIniWibISO } from '@/lib/time-wib';
 import type {
+  AksiPerubahanKelola,
   BerkasRecord,
+  DetailPerubahanKelola,
   GoogleSheetConfig,
   KemunculanGandaItem,
   PersistedAppState,
+  RingkasanPerubahanHari,
+  RingkasanPerubahanPeriode,
+  RiwayatPerubahanItem,
   RiwayatUnggahanItem,
   SimonConfig,
   StatistikData,
@@ -41,6 +53,7 @@ import type {
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const STATE_FILE = path.join(DATA_DIR, 'simon-spp-state.json');
+const AUDIT_FILE = path.join(DATA_DIR, 'simon-spp-audit.json');
 
 const SYNC_KEY_REVISION = 'data_revision';
 const SYNC_KEY_SHEETS = 'google_sheets';
@@ -66,6 +79,7 @@ export interface SyncRuntimeMetaPatch {
 
 const globalForCache = globalThis as unknown as {
   __simonServerStateCache?: LoadedServerState;
+  __simonAuditLastPruneWibDay?: string;
 };
 
 const statsWeakCache = new WeakMap<BerkasRecord[], StatistikData>();
@@ -1303,6 +1317,101 @@ export async function releaseSyncLock(owner: string): Promise<void> {
   }
 }
 
+interface LocalAuditEntry {
+  id: number;
+  berkasId: string;
+  diubahOleh: string;
+  peran: string;
+  posisiLama: string | null;
+  posisiBaru: string | null;
+  statusLama: string | null;
+  statusBaru: string | null;
+  keterangan: string;
+  tanggalWib: string;
+  aksi: string;
+  sumber: string;
+  berkasLabel: string;
+  namaPemohon: string;
+  wilayah: string;
+  detailPerubahan: Record<string, unknown>;
+  waktuISO: string;
+}
+
+const AKSI_KELOLA_VALID: AksiPerubahanKelola[] = ['TAMBAH', 'UBAH', 'HAPUS'];
+
+function normAksiKelola(raw: string | null | undefined): AksiPerubahanKelola {
+  const up = String(raw || '').trim().toUpperCase();
+  if (up === 'TAMBAH' || up === 'HAPUS' || up === 'UBAH') return up;
+  return 'UBAH';
+}
+
+async function readLocalAuditEntries(): Promise<LocalAuditEntry[]> {
+  try {
+    const raw = await fs.readFile(AUDIT_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as LocalAuditEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeLocalAuditEntries(entries: LocalAuditEntry[]): Promise<void> {
+  if (isProductionRuntime() || process.cwd().startsWith('/var/task')) return;
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tmpFile = `${AUDIT_FILE}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpFile, JSON.stringify(entries.slice(0, 2000)), 'utf8');
+  await fs.rename(tmpFile, AUDIT_FILE);
+}
+
+/**
+ * Menghapus permanen catatan `berkas_riwayat` yang lebih tua dari `retensiHari` hari kalender WIB
+ * (inklusif hari ini). Secara default di-throttle maksimal 1x per hari WIB per instance;
+ * gunakan `{ force: true }` pada cron harian.
+ */
+export async function pruneExpiredBerkasAudit(
+  retensiHari = RETENSI_RIWAYAT_HARI,
+  options?: { force?: boolean }
+): Promise<number> {
+  const { hariIniISO, cutoffDateISO, cutoffUtc } = batasRetensiAuditWib(retensiHari);
+  if (!options?.force && globalForCache.__simonAuditLastPruneWibDay === hariIniISO) {
+    return 0;
+  }
+
+  try {
+    const db = getDb();
+    if (db) {
+      const deleted = await db
+        .delete(berkasRiwayat)
+        .where(
+          or(
+            and(ne(berkasRiwayat.tanggalWib, ''), lt(berkasRiwayat.tanggalWib, cutoffDateISO)),
+            and(eq(berkasRiwayat.tanggalWib, ''), lt(berkasRiwayat.waktu, cutoffUtc))
+          )
+        )
+        .returning({ id: berkasRiwayat.id });
+      globalForCache.__simonAuditLastPruneWibDay = hariIniISO;
+      return deleted.length;
+    }
+
+    if (isProductionRuntime()) return 0;
+
+    const local = await readLocalAuditEntries();
+    const kept = local.filter((e) => e.tanggalWib >= cutoffDateISO);
+    const removed = local.length - kept.length;
+    if (removed > 0) {
+      await writeLocalAuditEntries(kept);
+    }
+    globalForCache.__simonAuditLastPruneWibDay = hariIniISO;
+    return removed;
+  } catch (err) {
+    logWarn('audit.prune_failed', {
+      cutoffDateISO,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  }
+}
+
 export async function logBerkasAudit(entry: {
   berkasId: string;
   diubahOleh: string;
@@ -1312,11 +1421,60 @@ export async function logBerkasAudit(entry: {
   statusLama?: string | null;
   statusBaru?: string | null;
   keterangan?: string;
-}): Promise<void> {
+  aksi?: AksiPerubahanKelola | string;
+  sumber?: string;
+  berkasLabel?: string;
+  namaPemohon?: string;
+  wilayah?: string;
+  detailPerubahan?: DetailPerubahanKelola | Record<string, unknown>;
+}): Promise<number | null> {
+  const now = new Date();
+  const tanggalWib = tanggalHariIniWibISO(now);
+  const aksi = String(entry.aksi || 'UBAH').slice(0, 32);
+  const sumber = String(entry.sumber || 'SISTEM').slice(0, 32);
+  const berkasLabel = String(entry.berkasLabel || '').slice(0, 120);
+  const namaPemohon = String(entry.namaPemohon || '').slice(0, 200);
+  const wilayah = String(entry.wilayah || '').slice(0, 200);
+  const detailPerubahan =
+    entry.detailPerubahan && typeof entry.detailPerubahan === 'object'
+      ? (entry.detailPerubahan as Record<string, unknown>)
+      : {};
+
   try {
     const db = getDb();
-    if (!db) return;
-    await db.insert(berkasRiwayat).values({
+    if (db) {
+      const inserted = await db
+        .insert(berkasRiwayat)
+        .values({
+          berkasId: entry.berkasId.slice(0, 120),
+          diubahOleh: entry.diubahOleh.slice(0, 120),
+          peran: entry.peran.slice(0, 24),
+          posisiLama: entry.posisiLama ? entry.posisiLama.slice(0, 160) : null,
+          posisiBaru: entry.posisiBaru ? entry.posisiBaru.slice(0, 160) : null,
+          statusLama: entry.statusLama ? entry.statusLama.slice(0, 64) : null,
+          statusBaru: entry.statusBaru ? entry.statusBaru.slice(0, 64) : null,
+          keterangan: entry.keterangan || '',
+          tanggalWib,
+          aksi,
+          sumber,
+          berkasLabel,
+          namaPemohon,
+          wilayah,
+          detailPerubahan,
+          waktu: now,
+        })
+        .returning({ id: berkasRiwayat.id });
+      void pruneExpiredBerkasAudit(RETENSI_RIWAYAT_HARI);
+      return inserted[0]?.id ?? null;
+    }
+
+    if (isProductionRuntime()) return null;
+
+    const { cutoffDateISO } = batasRetensiAuditWib(RETENSI_RIWAYAT_HARI, now);
+    const prev = await readLocalAuditEntries();
+    const nextId = prev.length > 0 ? Math.max(...prev.map((x) => x.id)) + 1 : 1;
+    const item: LocalAuditEntry = {
+      id: nextId,
       berkasId: entry.berkasId.slice(0, 120),
       diubahOleh: entry.diubahOleh.slice(0, 120),
       peran: entry.peran.slice(0, 24),
@@ -1325,14 +1483,517 @@ export async function logBerkasAudit(entry: {
       statusLama: entry.statusLama ? entry.statusLama.slice(0, 64) : null,
       statusBaru: entry.statusBaru ? entry.statusBaru.slice(0, 64) : null,
       keterangan: entry.keterangan || '',
-    });
+      tanggalWib,
+      aksi,
+      sumber,
+      berkasLabel,
+      namaPemohon,
+      wilayah,
+      detailPerubahan,
+      waktuISO: now.toISOString(),
+    };
+    const pruned = [item, ...prev].filter((e) => e.tanggalWib >= cutoffDateISO);
+    await writeLocalAuditEntries(pruned);
+    return nextId;
   } catch (err) {
     logWarn('audit.insert_failed', {
       berkasId: entry.berkasId,
       actor: entry.diubahOleh,
       message: err instanceof Error ? err.message : String(err),
     });
+    return null;
   }
+}
+
+export async function getAuditEntryById(auditId: number): Promise<RiwayatPerubahanItem | null> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select()
+      .from(berkasRiwayat)
+      .where(and(eq(berkasRiwayat.id, auditId), eq(berkasRiwayat.sumber, SUMBER_AUDIT_KELOLA)))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    const aksi = normAksiKelola(row.aksi);
+    const waktuDate = row.waktu instanceof Date ? row.waktu : new Date(row.waktu);
+    const tanggalWib = row.tanggalWib || tanggalHariIniWibISO(waktuDate);
+    const detailPerubahan = normalisasiDetailPerubahan({
+      rawDetail: row.detailPerubahan,
+      aksi,
+      posisiLama: row.posisiLama,
+      posisiBaru: row.posisiBaru,
+      statusLama: row.statusLama,
+      statusBaru: row.statusBaru,
+      keterangan: row.keterangan,
+    });
+    return {
+      id: row.id,
+      berkasId: row.berkasId,
+      berkasLabel: row.berkasLabel || row.berkasId,
+      namaPemohon: row.namaPemohon || '',
+      wilayah: row.wilayah || '',
+      aksi,
+      diubahOleh: row.diubahOleh,
+      posisiLama: row.posisiLama ?? null,
+      posisiBaru: row.posisiBaru ?? null,
+      statusLama: row.statusLama ?? null,
+      statusBaru: row.statusBaru ?? null,
+      keterangan: row.keterangan || '',
+      tanggalWib,
+      waktuISO: waktuDate.toISOString(),
+      jamWib: formatJamWib(waktuDate),
+      bisaUndo: dapatDiUndo({ aksi, detailPerubahan }),
+      jumlahPerubahanHariIni: 1,
+      detailPerubahan,
+    };
+  }
+
+  if (isProductionRuntime()) {
+    throw new DatabaseUnavailableError(
+      'DATABASE_URL belum dikonfigurasi di environment production.'
+    );
+  }
+
+  const local = await readLocalAuditEntries();
+  const found = local.find((e) => e.id === auditId && e.sumber === SUMBER_AUDIT_KELOLA);
+  if (!found) return null;
+  const aksi = normAksiKelola(found.aksi);
+  const detailPerubahan = normalisasiDetailPerubahan({
+    rawDetail: found.detailPerubahan,
+    aksi,
+    posisiLama: found.posisiLama,
+    posisiBaru: found.posisiBaru,
+    statusLama: found.statusLama,
+    statusBaru: found.statusBaru,
+    keterangan: found.keterangan,
+  });
+  return {
+    id: found.id,
+    berkasId: found.berkasId,
+    berkasLabel: found.berkasLabel || found.berkasId,
+    namaPemohon: found.namaPemohon || '',
+    wilayah: found.wilayah || '',
+    aksi,
+    diubahOleh: found.diubahOleh,
+    posisiLama: found.posisiLama,
+    posisiBaru: found.posisiBaru,
+    statusLama: found.statusLama,
+    statusBaru: found.statusBaru,
+    keterangan: found.keterangan,
+    tanggalWib: found.tanggalWib,
+    waktuISO: found.waktuISO,
+    jamWib: formatJamWib(found.waktuISO),
+    bisaUndo: dapatDiUndo({ aksi, detailPerubahan }),
+    jumlahPerubahanHariIni: 1,
+    detailPerubahan,
+  };
+}
+
+export async function markAuditEntryUndone(
+  auditId: number,
+  meta: { undoneAtISO: string; undoneBy: string; undoAuditId?: number | null }
+): Promise<void> {
+  const db = getDb();
+  if (db) {
+    const rows = await db
+      .select({ detailPerubahan: berkasRiwayat.detailPerubahan })
+      .from(berkasRiwayat)
+      .where(eq(berkasRiwayat.id, auditId))
+      .limit(1);
+    const prevObj =
+      rows[0]?.detailPerubahan && typeof rows[0].detailPerubahan === 'object'
+        ? (rows[0].detailPerubahan as Record<string, unknown>)
+        : {};
+    await db
+      .update(berkasRiwayat)
+      .set({
+        detailPerubahan: {
+          ...prevObj,
+          undoneAtISO: meta.undoneAtISO,
+          undoneBy: meta.undoneBy,
+          ...(typeof meta.undoAuditId === 'number' ? { undoAuditId: meta.undoAuditId } : {}),
+        },
+      })
+      .where(eq(berkasRiwayat.id, auditId));
+    return;
+  }
+
+  if (isProductionRuntime()) return;
+
+  const local = await readLocalAuditEntries();
+  const next = local.map((item) =>
+    item.id === auditId
+      ? {
+          ...item,
+          detailPerubahan: {
+            ...(item.detailPerubahan || {}),
+            undoneAtISO: meta.undoneAtISO,
+            undoneBy: meta.undoneBy,
+            ...(typeof meta.undoAuditId === 'number' ? { undoAuditId: meta.undoAuditId } : {}),
+          },
+        }
+      : item
+  );
+  await writeLocalAuditEntries(next);
+}
+
+export interface QueryPerubahanKelolaParams {
+  dari?: string;
+  sampai?: string;
+  aksi?: 'ALL' | AksiPerubahanKelola;
+  q?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface QueryPerubahanKelolaResult {
+  items: RiwayatPerubahanItem[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+  retensiHari: number;
+  hariIniWib: string;
+  batasMulaiWib: string;
+  dari: string;
+  sampai: string;
+  ringkasan: RingkasanPerubahanPeriode;
+  ringkasanPerHari: RingkasanPerubahanHari[];
+  jumlahPerBerkasHari: Record<string, number>;
+}
+
+function susunRingkasanDariCounts(
+  rows: { tanggalWib: string; aksi: string; count: number }[],
+  perBerkasRows: { tanggalWib: string; berkasId: string; count: number }[]
+): {
+  ringkasan: RingkasanPerubahanPeriode;
+  ringkasanPerHari: RingkasanPerubahanHari[];
+  jumlahPerBerkasHari: Record<string, number>;
+} {
+  const byDay = new Map<string, RingkasanPerubahanHari>();
+  const unikPerDay = new Map<string, Set<string>>();
+  const unikTotal = new Set<string>();
+  const jumlahPerBerkasHari: Record<string, number> = {};
+
+  for (const pb of perBerkasRows) {
+    const tgl = pb.tanggalWib || '-';
+    const bid = pb.berkasId || '';
+    const cnt = Number(pb.count) || 0;
+    if (!bid || cnt <= 0) continue;
+    jumlahPerBerkasHari[`${tgl}::${bid}`] = cnt;
+    unikTotal.add(bid);
+    if (!unikPerDay.has(tgl)) unikPerDay.set(tgl, new Set());
+    unikPerDay.get(tgl)!.add(bid);
+  }
+
+  const ringkasan: RingkasanPerubahanPeriode = {
+    total: 0,
+    berkasUnik: unikTotal.size,
+    ditambah: 0,
+    diubah: 0,
+    dihapus: 0,
+  };
+
+  for (const r of rows) {
+    const tgl = r.tanggalWib || '-';
+    const cnt = Number(r.count) || 0;
+    if (cnt <= 0) continue;
+    const aksi = normAksiKelola(r.aksi);
+    const cur = byDay.get(tgl) ?? {
+      tanggalWib: tgl,
+      total: 0,
+      berkasUnik: unikPerDay.get(tgl)?.size ?? 0,
+      ditambah: 0,
+      diubah: 0,
+      dihapus: 0,
+    };
+    cur.total += cnt;
+    ringkasan.total += cnt;
+    if (aksi === 'TAMBAH') {
+      cur.ditambah += cnt;
+      ringkasan.ditambah += cnt;
+    } else if (aksi === 'HAPUS') {
+      cur.dihapus += cnt;
+      ringkasan.dihapus += cnt;
+    } else {
+      cur.diubah += cnt;
+      ringkasan.diubah += cnt;
+    }
+    byDay.set(tgl, cur);
+  }
+
+  const ringkasanPerHari = Array.from(byDay.values()).sort((a, b) =>
+    b.tanggalWib.localeCompare(a.tanggalWib)
+  );
+  return { ringkasan, ringkasanPerHari, jumlahPerBerkasHari };
+}
+
+/**
+ * Mengambil riwayat perubahan khusus CRUD Kelola Berkas dalam jendela retensi 7 hari WIB.
+ */
+export async function queryRiwayatPerubahanKelola(
+  params: QueryPerubahanKelolaParams = {}
+): Promise<QueryPerubahanKelolaResult> {
+  await pruneExpiredBerkasAudit(RETENSI_RIWAYAT_HARI);
+
+  const { hariIniISO, cutoffDateISO } = batasRetensiAuditWib(RETENSI_RIWAYAT_HARI);
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const limit = Math.max(10, Math.min(200, Math.floor(params.limit ?? 50)));
+  const offset = (page - 1) * limit;
+  const aksiFilter = params.aksi && params.aksi !== 'ALL' ? params.aksi : null;
+  const qClean = String(params.q || '').trim();
+
+  let dari = params.dari && params.dari >= cutoffDateISO ? params.dari : cutoffDateISO;
+  let sampai = params.sampai && params.sampai <= hariIniISO ? params.sampai : hariIniISO;
+  if (dari > hariIniISO) dari = hariIniISO;
+  if (sampai < cutoffDateISO) sampai = cutoffDateISO;
+  if (dari > sampai) {
+    const tmp = dari;
+    dari = sampai;
+    sampai = tmp;
+  }
+
+  const db = getDb();
+  if (db) {
+    try {
+      const baseConditions = [
+        eq(berkasRiwayat.sumber, SUMBER_AUDIT_KELOLA),
+        inArray(berkasRiwayat.aksi, AKSI_KELOLA_VALID),
+        gte(berkasRiwayat.tanggalWib, dari),
+        lte(berkasRiwayat.tanggalWib, sampai),
+      ];
+
+      if (qClean) {
+        const pattern = `%${qClean}%`;
+        const searchOr = or(
+          ilike(berkasRiwayat.berkasLabel, pattern),
+          ilike(berkasRiwayat.namaPemohon, pattern),
+          ilike(berkasRiwayat.wilayah, pattern),
+          ilike(berkasRiwayat.diubahOleh, pattern),
+          ilike(berkasRiwayat.keterangan, pattern),
+          ilike(berkasRiwayat.berkasId, pattern),
+          ilike(berkasRiwayat.posisiLama, pattern),
+          ilike(berkasRiwayat.posisiBaru, pattern)
+        );
+        if (searchOr) baseConditions.push(searchOr);
+      }
+
+      const listConditions = aksiFilter
+        ? [...baseConditions, eq(berkasRiwayat.aksi, aksiFilter)]
+        : baseConditions;
+
+      const [rows, groupedRows, perBerkasRows] = await Promise.all([
+        db
+          .select()
+          .from(berkasRiwayat)
+          .where(and(...listConditions))
+          .orderBy(desc(berkasRiwayat.waktu), desc(berkasRiwayat.id))
+          .limit(limit)
+          .offset(offset),
+        db
+          .select({
+            tanggalWib: berkasRiwayat.tanggalWib,
+            aksi: berkasRiwayat.aksi,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(berkasRiwayat)
+          .where(and(...baseConditions))
+          .groupBy(berkasRiwayat.tanggalWib, berkasRiwayat.aksi),
+        db
+          .select({
+            tanggalWib: berkasRiwayat.tanggalWib,
+            berkasId: berkasRiwayat.berkasId,
+            count: sql<number>`count(*)::int`,
+          })
+          .from(berkasRiwayat)
+          .where(and(...baseConditions))
+          .groupBy(berkasRiwayat.tanggalWib, berkasRiwayat.berkasId),
+      ]);
+
+      const { ringkasan, ringkasanPerHari, jumlahPerBerkasHari } = susunRingkasanDariCounts(
+        groupedRows,
+        perBerkasRows
+      );
+      const total = aksiFilter
+        ? aksiFilter === 'TAMBAH'
+          ? ringkasan.ditambah
+          : aksiFilter === 'HAPUS'
+          ? ringkasan.dihapus
+          : ringkasan.diubah
+        : ringkasan.total;
+
+      const items: RiwayatPerubahanItem[] = rows.map((row) => {
+        const aksi = normAksiKelola(row.aksi);
+        const waktuDate = row.waktu instanceof Date ? row.waktu : new Date(row.waktu);
+        const tanggalWib = row.tanggalWib || tanggalHariIniWibISO(waktuDate);
+        const detailPerubahan = normalisasiDetailPerubahan({
+          rawDetail: row.detailPerubahan,
+          aksi,
+          posisiLama: row.posisiLama,
+          posisiBaru: row.posisiBaru,
+          statusLama: row.statusLama,
+          statusBaru: row.statusBaru,
+          keterangan: row.keterangan,
+        });
+        return {
+          id: row.id,
+          berkasId: row.berkasId,
+          berkasLabel: row.berkasLabel || row.berkasId,
+          namaPemohon: row.namaPemohon || '',
+          wilayah: row.wilayah || '',
+          aksi,
+          diubahOleh: row.diubahOleh,
+          posisiLama: row.posisiLama ?? null,
+          posisiBaru: row.posisiBaru ?? null,
+          statusLama: row.statusLama ?? null,
+          statusBaru: row.statusBaru ?? null,
+          keterangan: row.keterangan || '',
+          tanggalWib,
+          waktuISO: waktuDate.toISOString(),
+          jamWib: formatJamWib(waktuDate),
+          bisaUndo: dapatDiUndo({ aksi, detailPerubahan }),
+          jumlahPerubahanHariIni: jumlahPerBerkasHari[`${tanggalWib}::${row.berkasId}`] ?? 1,
+          detailPerubahan,
+        };
+      });
+
+      return {
+        items,
+        total,
+        page,
+        limit,
+        hasMore: offset + items.length < total,
+        retensiHari: RETENSI_RIWAYAT_HARI,
+        hariIniWib: hariIniISO,
+        batasMulaiWib: cutoffDateISO,
+        dari,
+        sampai,
+        ringkasan,
+        ringkasanPerHari,
+        jumlahPerBerkasHari,
+      };
+    } catch (err) {
+      logError('db.query_perubahan_kelola_failed', err);
+      throw new DatabaseUnavailableError(
+        'Gagal memuat History Perubahan dari PostgreSQL.',
+        err
+      );
+    }
+  }
+
+  if (isProductionRuntime()) {
+    throw new DatabaseUnavailableError(
+      'DATABASE_URL belum dikonfigurasi di environment production.'
+    );
+  }
+
+  // Fallback dev lokal tanpa DATABASE_URL
+  const local = await readLocalAuditEntries();
+  const qLow = qClean.toLowerCase();
+  const baseMatched = local.filter((e) => {
+    if (e.sumber !== SUMBER_AUDIT_KELOLA) return false;
+    if (!AKSI_KELOLA_VALID.includes(normAksiKelola(e.aksi))) return false;
+    if (e.tanggalWib < dari || e.tanggalWib > sampai) return false;
+    if (qLow) {
+      const hay = [
+        e.berkasLabel,
+        e.namaPemohon,
+        e.wilayah,
+        e.diubahOleh,
+        e.keterangan,
+        e.berkasId,
+        e.posisiLama || '',
+        e.posisiBaru || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(qLow)) return false;
+    }
+    return true;
+  });
+
+  const groupedMap = new Map<string, { tanggalWib: string; aksi: string; count: number }>();
+  const perBerkasMap = new Map<string, { tanggalWib: string; berkasId: string; count: number }>();
+  for (const e of baseMatched) {
+    const aksiNorm = normAksiKelola(e.aksi);
+    const k = `${e.tanggalWib}::${aksiNorm}`;
+    const cur = groupedMap.get(k) ?? {
+      tanggalWib: e.tanggalWib,
+      aksi: aksiNorm,
+      count: 0,
+    };
+    cur.count += 1;
+    groupedMap.set(k, cur);
+
+    const bk = `${e.tanggalWib}::${e.berkasId}`;
+    const bcur = perBerkasMap.get(bk) ?? {
+      tanggalWib: e.tanggalWib,
+      berkasId: e.berkasId,
+      count: 0,
+    };
+    bcur.count += 1;
+    perBerkasMap.set(bk, bcur);
+  }
+  const { ringkasan, ringkasanPerHari, jumlahPerBerkasHari } = susunRingkasanDariCounts(
+    Array.from(groupedMap.values()),
+    Array.from(perBerkasMap.values())
+  );
+
+  const listMatched = aksiFilter
+    ? baseMatched.filter((e) => normAksiKelola(e.aksi) === aksiFilter)
+    : baseMatched;
+  const total = listMatched.length;
+  const sliced = listMatched.slice(offset, offset + limit);
+
+  const items: RiwayatPerubahanItem[] = sliced.map((e) => {
+    const aksi = normAksiKelola(e.aksi);
+    const detailPerubahan = normalisasiDetailPerubahan({
+      rawDetail: e.detailPerubahan,
+      aksi,
+      posisiLama: e.posisiLama,
+      posisiBaru: e.posisiBaru,
+      statusLama: e.statusLama,
+      statusBaru: e.statusBaru,
+      keterangan: e.keterangan,
+    });
+    return {
+      id: e.id,
+      berkasId: e.berkasId,
+      berkasLabel: e.berkasLabel || e.berkasId,
+      namaPemohon: e.namaPemohon || '',
+      wilayah: e.wilayah || '',
+      aksi,
+      diubahOleh: e.diubahOleh,
+      posisiLama: e.posisiLama,
+      posisiBaru: e.posisiBaru,
+      statusLama: e.statusLama,
+      statusBaru: e.statusBaru,
+      keterangan: e.keterangan,
+      tanggalWib: e.tanggalWib,
+      waktuISO: e.waktuISO,
+      jamWib: formatJamWib(e.waktuISO),
+      bisaUndo: dapatDiUndo({ aksi, detailPerubahan }),
+      jumlahPerubahanHariIni: jumlahPerBerkasHari[`${e.tanggalWib}::${e.berkasId}`] ?? 1,
+      detailPerubahan,
+    };
+  });
+
+  return {
+    items,
+    total,
+    page,
+    limit,
+    hasMore: offset + items.length < total,
+    retensiHari: RETENSI_RIWAYAT_HARI,
+    hariIniWib: hariIniISO,
+    batasMulaiWib: cutoffDateISO,
+    dari,
+    sampai,
+    ringkasan,
+    ringkasanPerHari,
+    jumlahPerBerkasHari,
+  };
 }
 
 export function maskBerkasForPublic(

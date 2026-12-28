@@ -39,6 +39,7 @@ const ROUTE_MAP: Record<HalamanAktif, string> = {
   kelola: '/admin/kelola',
   unggah: '/admin/unggah',
   riwayat: '/admin/riwayat',
+  perubahan: '/admin/perubahan',
   atur: '/admin/atur',
   kolom: '/admin/kolom',
 };
@@ -56,6 +57,7 @@ function pathnameToHalaman(pathname: string): HalamanAktif {
   if (pathname.startsWith('/admin/kelola')) return 'kelola';
   if (pathname.startsWith('/admin/unggah')) return 'unggah';
   if (pathname.startsWith('/admin/riwayat')) return 'riwayat';
+  if (pathname.startsWith('/admin/perubahan')) return 'perubahan';
   if (pathname.startsWith('/admin/atur')) return 'atur';
   if (pathname.startsWith('/admin/kolom')) return 'kolom';
   return 'beranda';
@@ -290,6 +292,7 @@ export default function AppShell({
         (halaman === 'kelola' ||
           halaman === 'unggah' ||
           halaman === 'riwayat' ||
+          halaman === 'perubahan' ||
           halaman === 'atur' ||
           halaman === 'kolom') &&
         peran !== 'ADMIN'

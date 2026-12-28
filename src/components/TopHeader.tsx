@@ -77,6 +77,12 @@ const ADMIN_DROPDOWN_ITEMS: {
     desc: 'Cadangan & pemulihan versi data',
   },
   {
+    id: 'perubahan',
+    label: 'History Perubahan',
+    shortLabel: 'Perubahan',
+    desc: 'Log harian tambah, ubah & hapus (7 hari)',
+  },
+  {
     id: 'atur',
     label: 'Atur Status & Nama',
     shortLabel: 'Status & Nama',

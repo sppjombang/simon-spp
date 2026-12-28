@@ -206,6 +206,20 @@ export const webhookSheetsBodySchema = z.object({
   record: z.record(z.string(), z.unknown()).optional(),
 });
 
+const isoDateParam = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD.');
+
+export const perubahanQuerySchema = z.object({
+  dari: isoDateParam.optional(),
+  sampai: isoDateParam.optional(),
+  aksi: z.enum(['ALL', 'TAMBAH', 'UBAH', 'HAPUS']).optional().default('ALL'),
+  q: z.string().trim().max(120).optional().default(''),
+  page: z.coerce.number().int().min(1).max(500).optional().default(1),
+  limit: z.coerce.number().int().min(10).max(200).optional().default(50),
+});
+
 /**
  * Membaca body JSON dengan batas ukuran eksplisit (anti-DoS) serta validasi Zod.
  */

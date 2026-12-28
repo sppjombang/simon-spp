@@ -8,6 +8,14 @@ import {
   tanggalHariIniISO,
 } from '@/lib/berkas-engine';
 import {
+  buatRingkasanBerkasAudit,
+  buatSnapshotAuditBerkas,
+  formatBerkasLabel,
+  formatWilayahRingkas,
+  hitungDiffBerkas,
+  SUMBER_AUDIT_KELOLA,
+} from '@/lib/change-diff';
+import {
   applySheetSyncMeta,
   isTwoWayAutoPushEnabled,
   syncDeleteBerkasFromSheets,
@@ -28,7 +36,7 @@ import {
   parseJsonWithLimit,
   patchBerkasSchema,
 } from '@/lib/validation';
-import type { SheetSyncStatusResult } from '@/types/simon';
+import type { ModeUbahKelola, SheetSyncStatusResult } from '@/types/simon';
 
 export async function PATCH(
   request: Request,
@@ -163,16 +171,34 @@ export async function PATCH(
       );
     }
 
-    await logBerkasAudit({
-      berkasId: updated.id,
-      diubahOleh: actor,
-      peran: 'ADMIN',
-      posisiLama: existing.posisiAsli,
-      posisiBaru: updated.posisiAsli,
-      statusLama: existing.statusStandar,
-      statusBaru: updated.statusStandar,
-      keterangan: String(payload.mode || 'edit_berkas'),
-    });
+    const diffFields = hitungDiffBerkas(existing, updated);
+    const modeUbah: ModeUbahKelola = payload.mode || 'edit_berkas';
+    if (diffFields.length > 0) {
+      await logBerkasAudit({
+        berkasId: updated.id,
+        diubahOleh: actor,
+        peran: 'ADMIN',
+        aksi: 'UBAH',
+        sumber: SUMBER_AUDIT_KELOLA,
+        berkasLabel: formatBerkasLabel(updated),
+        namaPemohon: updated.nama,
+        wilayah: formatWilayahRingkas(
+          updated.desa,
+          updated.kecamatanAsli || updated.kecamatan
+        ),
+        posisiLama: existing.posisiAsli,
+        posisiBaru: updated.posisiAsli,
+        statusLama: existing.statusStandar,
+        statusBaru: updated.statusStandar,
+        keterangan: modeUbah,
+        detailPerubahan: {
+          mode: modeUbah,
+          fields: diffFields,
+          snapshotSebelum: buatSnapshotAuditBerkas(existing),
+          snapshotSesudah: buatSnapshotAuditBerkas(updated),
+        },
+      });
+    }
 
     let sheetSync: SheetSyncStatusResult = { attempted: false, ok: true };
     let finalUpdated = { ...updated, version: saveRes.version };
@@ -327,9 +353,23 @@ export async function DELETE(
         berkasId: target.id,
         diubahOleh: actor,
         peran: 'ADMIN',
+        aksi: 'HAPUS',
+        sumber: SUMBER_AUDIT_KELOLA,
+        berkasLabel: formatBerkasLabel(target),
+        namaPemohon: target.nama,
+        wilayah: formatWilayahRingkas(
+          target.desa,
+          target.kecamatanAsli || target.kecamatan
+        ),
         posisiLama: target.posisiAsli,
         statusLama: target.statusStandar,
         keterangan: `Hapus berkas (${target.berkas})`,
+        detailPerubahan: {
+          fields: [],
+          ringkasan: buatRingkasanBerkasAudit(target),
+          snapshotSebelum: buatSnapshotAuditBerkas(target),
+          snapshotSesudah: null,
+        },
       }),
     ]);
 

@@ -6,6 +6,13 @@ import {
   normalisasiNamaTeks,
 } from '@/lib/berkas-engine';
 import {
+  buatRingkasanBerkasAudit,
+  buatSnapshotAuditBerkas,
+  formatBerkasLabel,
+  formatWilayahRingkas,
+  SUMBER_AUDIT_KELOLA,
+} from '@/lib/change-diff';
+import {
   applySheetSyncMeta,
   isTwoWayAutoPushEnabled,
   syncUpsertBerkasToSheets,
@@ -133,9 +140,20 @@ export async function POST(request: Request) {
         berkasId: recordBaru.id,
         diubahOleh: actor,
         peran: 'ADMIN',
+        aksi: 'TAMBAH',
+        sumber: SUMBER_AUDIT_KELOLA,
+        berkasLabel: formatBerkasLabel(recordBaru),
+        namaPemohon: recordBaru.nama,
+        wilayah: formatWilayahRingkas(recordBaru.desa, recordBaru.kecamatanAsli || recordBaru.kecamatan),
         posisiBaru: recordBaru.posisiAsli,
         statusBaru: recordBaru.statusStandar,
         keterangan: 'Tambah berkas baru',
+        detailPerubahan: {
+          fields: [],
+          ringkasan: buatRingkasanBerkasAudit(recordBaru),
+          snapshotSebelum: null,
+          snapshotSesudah: buatSnapshotAuditBerkas(recordBaru),
+        },
       }),
     ]);
 

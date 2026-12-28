@@ -83,7 +83,7 @@ export const berkas = pgTable(
 );
 
 /**
- * 3. Berkas Riwayat — Audit trail mutasi berkas, impor, rollback, konfigurasi, dan sistem
+ * 3. Berkas Riwayat — Audit trail perubahan berkas (retensi otomatis 7 hari WIB)
  */
 export const berkasRiwayat = pgTable(
   'berkas_riwayat',
@@ -97,11 +97,20 @@ export const berkasRiwayat = pgTable(
     statusLama: varchar('status_lama', { length: 64 }),
     statusBaru: varchar('status_baru', { length: 64 }),
     keterangan: text('keterangan').notNull().default(''),
+    tanggalWib: varchar('tanggal_wib', { length: 10 }).notNull().default(''),
+    aksi: varchar('aksi', { length: 32 }).notNull().default('UBAH'),
+    sumber: varchar('sumber', { length: 32 }).notNull().default('SISTEM'),
+    berkasLabel: varchar('berkas_label', { length: 120 }).notNull().default(''),
+    namaPemohon: varchar('nama_pemohon', { length: 200 }).notNull().default(''),
+    wilayah: varchar('wilayah', { length: 200 }).notNull().default(''),
+    detailPerubahan: jsonb('detail_perubahan').notNull().default({}),
     waktu: timestamp('waktu', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index('idx_berkas_riwayat_berkas_waktu').on(table.berkasId, table.waktu),
     index('idx_berkas_riwayat_waktu').on(table.waktu),
+    index('idx_berkas_riwayat_tanggal_wib').on(table.tanggalWib, table.waktu),
+    index('idx_berkas_riwayat_sumber_aksi_tgl').on(table.sumber, table.aksi, table.tanggalWib),
   ]
 );
 

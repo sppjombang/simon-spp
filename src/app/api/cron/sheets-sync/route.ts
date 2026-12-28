@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import { safeEqualStr } from '@/lib/auth';
+import { RETENSI_RIWAYAT_HARI } from '@/lib/change-diff';
 import { getCronSecret } from '@/lib/env';
 import { jalankanAutoSyncGoogleSheets } from '@/lib/google-sheets-auto-sync';
 import { createRequestId, logInfo, logWarn, safeApiError } from '@/lib/logger';
+import { pruneExpiredBerkasAudit } from '@/lib/server-store';
 
 export const maxDuration = 60;
 
@@ -29,10 +31,13 @@ export async function GET(request: Request) {
     }
 
     const start = Date.now();
-    const result = await jalankanAutoSyncGoogleSheets({
-      force: false,
-      trigger: 'CRON',
-    });
+    const [result, auditPrunedCount] = await Promise.all([
+      jalankanAutoSyncGoogleSheets({
+        force: false,
+        trigger: 'CRON',
+      }),
+      pruneExpiredBerkasAudit(RETENSI_RIWAYAT_HARI, { force: true }),
+    ]);
 
     logInfo('cron.sheets_sync_completed', {
       requestId,
@@ -40,6 +45,7 @@ export async function GET(request: Request) {
       skipped: Boolean(result.skipped),
       reason: result.reason ?? null,
       changed: Boolean(result.changed),
+      auditPrunedCount,
       durationMs: Date.now() - start,
     });
 
@@ -50,6 +56,7 @@ export async function GET(request: Request) {
         reason: result.reason ?? null,
         changed: Boolean(result.changed),
         jumlahValid: result.jumlahValid ?? 0,
+        auditPrunedCount,
         message: result.message ?? '',
       },
       { status: result.ok ? 200 : 502, headers: { 'Cache-Control': 'no-store' } }
