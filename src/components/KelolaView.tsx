@@ -717,7 +717,7 @@ export default function KelolaView({
           ref={scrollRef}
           id="kelola-table-scroll"
           onScroll={onScrollCloseDatePicker}
-          className="overflow-auto max-h-[68vh] sm:max-h-[72vh] border border-slate-200/80 dark:border-slate-700/60 rounded-2xl bg-white dark:bg-[#10172A]"
+          className="isolate overflow-auto max-h-[68vh] sm:max-h-[72vh] border border-slate-200/80 dark:border-slate-700/60 rounded-2xl bg-white dark:bg-[#10172A]"
         >
           <table className="w-full text-left border-collapse table-freeze-header">
             <thead id="thead-kelola">

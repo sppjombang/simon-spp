@@ -1372,7 +1372,7 @@ export default function PetaSpasialView({
                 <path strokeLinecap="round" d="m20 20-3.5-3.5" />
               </svg>
               {cariOpen && hasilCariWilayah.length > 0 && (
-                <div className="absolute left-0 right-0 top-[40px] z-40 bg-white dark:bg-[#131C33] rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1 max-h-64 overflow-y-auto">
+                <div className="absolute left-0 right-0 top-[40px] z-[28] bg-white dark:bg-[#131C33] rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1 max-h-64 overflow-y-auto">
                   {hasilCariWilayah.map((item) => (
                     <button
                       key={`${item.tipe}-${item.key}`}
@@ -2055,7 +2055,7 @@ export default function PetaSpasialView({
           {/* Tooltip Hover Melayang */}
           {hoverInfo && (
             <div
-              className="pointer-events-none absolute z-30 w-56 rounded-2xl bg-navy-950/95 dark:bg-[#0D1529]/95 text-white px-3.5 py-2.5 shadow-tooltip border border-white/15"
+              className="pointer-events-none absolute z-[25] w-56 rounded-2xl bg-navy-950/95 dark:bg-[#0D1529]/95 text-white px-3.5 py-2.5 shadow-tooltip border border-white/15"
               style={{
                 left: hoverInfo.left,
                 top: hoverInfo.top,

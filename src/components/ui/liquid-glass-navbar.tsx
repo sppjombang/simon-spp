@@ -18,6 +18,8 @@ export type LiquidNavItem = {
   label: string;
   /** Optional concise label shown on tighter desktop breakpoints (`xl` before `2xl`). */
   shortLabel?: string;
+  /** Optional full accessible label & hover tooltip when `label` is concise. */
+  title?: string;
   href?: string;
   icon?: React.ReactNode;
   trailing?: React.ReactNode;
@@ -564,7 +566,15 @@ export function LiquidNavbar({
 
     measureRef.current();
 
+    let cancelled = false;
+    document.fonts?.ready?.then(() => {
+      if (cancelled) return;
+      st.current.ready = false;
+      measureRef.current();
+    });
+
     return () => {
+      cancelled = true;
       cv?.removeEventListener('webglcontextlost', lost);
       io.disconnect();
       document.removeEventListener('visibilitychange', vis);
@@ -758,6 +768,8 @@ export function LiquidNavbar({
           </>
         );
 
+        const accessibleLabel = it.title ?? it.label;
+
         if (it.href) {
           return (
             <a
@@ -768,7 +780,8 @@ export function LiquidNavbar({
               }}
               className="nimbus-item"
               href={it.href}
-              aria-label={it.label}
+              title={it.title}
+              aria-label={accessibleLabel}
               aria-current={isCurrent ? 'page' : undefined}
               onClick={() => select(i)}
             >
@@ -786,7 +799,8 @@ export function LiquidNavbar({
             }}
             className="nimbus-item"
             type="button"
-            aria-label={it.label}
+            title={it.title}
+            aria-label={accessibleLabel}
             aria-current={isCurrent ? 'page' : undefined}
             aria-expanded={it.ariaExpanded}
             aria-haspopup={it.ariaHasPopup}

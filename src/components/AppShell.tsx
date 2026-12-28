@@ -47,6 +47,7 @@ function pathnameToHalaman(pathname: string): HalamanAktif {
   if (pathname.startsWith('/admin/beranda')) return 'beranda';
   if (pathname.startsWith('/admin/pantau')) return 'pantau';
   if (pathname.startsWith('/admin/rekap')) return 'rekap';
+  if (pathname.startsWith('/admin/peta')) return 'peta';
   if (pathname.startsWith('/admin/grafik')) return 'grafik';
   if (pathname.startsWith('/pantau')) return 'pantau';
   if (pathname.startsWith('/rekap')) return 'rekap';
@@ -273,6 +274,7 @@ export default function AppShell({
             '/admin/beranda',
             '/admin/pantau',
             '/admin/rekap',
+            '/admin/peta',
             '/admin/grafik',
             '/admin/kelola',
           ]
@@ -302,6 +304,7 @@ export default function AppShell({
         (halaman === 'beranda' ||
           halaman === 'pantau' ||
           halaman === 'rekap' ||
+          halaman === 'peta' ||
           halaman === 'grafik')
           ? `/admin/${halaman}`
           : ROUTE_MAP[halaman] || '/';

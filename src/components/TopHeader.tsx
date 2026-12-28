@@ -35,6 +35,29 @@ interface TopHeaderProps {
   onKeluarSesi: () => void;
 }
 
+const ADMIN_VISUAL_DROPDOWN_ITEMS: {
+  id: HalamanAktif;
+  label: string;
+  shortLabel: string;
+  desc: string;
+  icon: 'trend' | 'map';
+}[] = [
+  {
+    id: 'grafik',
+    label: 'Grafik & Tren',
+    shortLabel: 'Grafik',
+    desc: 'Tren berkas bulanan & komposisi status',
+    icon: 'trend',
+  },
+  {
+    id: 'peta',
+    label: 'Peta Spasial Desa',
+    shortLabel: 'Peta',
+    desc: 'Sebaran berkas 306 desa & citra satelit',
+    icon: 'map',
+  },
+];
+
 const ADMIN_DROPDOWN_ITEMS: {
   id: HalamanAktif;
   label: string;
@@ -85,13 +108,42 @@ export default function TopHeader({
   onKeluarSesi,
 }: TopHeaderProps) {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const [visualMenuOpen, setVisualMenuOpen] = useState(false);
+  const [visualMenuLeft, setVisualMenuLeft] = useState<number>(0);
+  const [prevHalaman, setPrevHalaman] = useState<HalamanAktif>(halamanAktif);
+  const [prevAnomaliOpen, setPrevAnomaliOpen] = useState<boolean>(anomaliOpen);
   const [pendingNav, setPendingNav] = useState<{
     from: HalamanAktif;
     to: HalamanAktif;
   } | null>(null);
   const adminMenuRef = useRef<HTMLDivElement>(null);
   const navTimerRef = useRef<number | null>(null);
+  const pendingClearTimerRef = useRef<number | null>(null);
   const { isDark } = useTheme();
+
+  // Bersihkan pendingNav & tutup menu dropdown setiap kali rute aktif benar-benar berubah,
+  // agar navigasi dari luar navbar (popover anomali, tinjau sync, pencarian, tombol Back)
+  // tidak pernah tertarik kembali ke pendingNav lama.
+  if (prevHalaman !== halamanAktif) {
+    setPrevHalaman(halamanAktif);
+    if (pendingNav !== null) {
+      setPendingNav(null);
+    }
+    if (adminMenuOpen) {
+      setAdminMenuOpen(false);
+    }
+    if (visualMenuOpen) {
+      setVisualMenuOpen(false);
+    }
+  }
+
+  if (prevAnomaliOpen !== anomaliOpen) {
+    setPrevAnomaliOpen(anomaliOpen);
+    if (anomaliOpen) {
+      if (adminMenuOpen) setAdminMenuOpen(false);
+      if (visualMenuOpen) setVisualMenuOpen(false);
+    }
+  }
 
   const effectiveHalaman =
     pendingNav && pendingNav.from === halamanAktif ? pendingNav.to : halamanAktif;
@@ -121,6 +173,9 @@ export default function TopHeader({
 
   const adalahAdmin = peran === 'ADMIN';
   const activeDropdownItem = ADMIN_DROPDOWN_ITEMS.find((item) => item.id === effectiveHalaman);
+  const activeVisualItem = ADMIN_VISUAL_DROPDOWN_ITEMS.find(
+    (item) => item.id === effectiveHalaman
+  );
 
   const liquidNavItems = useMemo<LiquidNavItem[]>(() => {
     const base: LiquidNavItem[] = [
@@ -134,6 +189,7 @@ export default function TopHeader({
         id: 'top-nav-pantau',
         label: 'Pantau Berkas',
         shortLabel: adalahAdmin ? 'Pantau' : undefined,
+        title: 'Pantau Berkas',
         icon: NimbusIcons.folderSearch,
         fx: 'drop',
       },
@@ -141,6 +197,7 @@ export default function TopHeader({
         id: 'top-nav-rekap',
         label: 'Rekap & Tunggakan',
         shortLabel: 'Rekap',
+        title: 'Rekap & Tunggakan',
         icon: NimbusIcons.rekap,
         fx: 'wave',
       },
@@ -152,15 +209,48 @@ export default function TopHeader({
               icon: NimbusIcons.map,
               fx: 'pop' as const,
             },
+            {
+              id: 'top-nav-grafik',
+              label: 'Grafik & Tren',
+              title: 'Grafik & Tren',
+              icon: NimbusIcons.trend,
+              fx: 'spin' as const,
+            },
           ]
-        : []),
-      {
-        id: 'top-nav-grafik',
-        label: 'Grafik & Tren',
-        shortLabel: adalahAdmin ? 'Grafik' : undefined,
-        icon: NimbusIcons.trend,
-        fx: 'spin',
-      },
+        : [
+            {
+              id: 'top-nav-visual-menu',
+              label:
+                activeVisualItem?.id === 'peta'
+                  ? 'Peta Desa'
+                  : activeVisualItem?.id === 'grafik'
+                  ? 'Grafik & Tren'
+                  : 'Grafik & Peta',
+              shortLabel: activeVisualItem ? activeVisualItem.shortLabel : 'Grafik',
+              title: activeVisualItem
+                ? activeVisualItem.label
+                : 'Grafik & Tren / Peta Spasial Desa',
+              icon: activeVisualItem?.id === 'peta' ? NimbusIcons.map : NimbusIcons.trend,
+              fx: activeVisualItem?.id === 'peta' ? ('pop' as const) : ('spin' as const),
+              allowReselect: true,
+              ariaExpanded: visualMenuOpen,
+              ariaHasPopup: 'menu' as const,
+              trailing: (
+                <svg
+                  className={`w-3 h-3 shrink-0 transition-transform duration-200 ${
+                    visualMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                </svg>
+              ),
+            },
+          ]),
     ];
 
     if (!adalahAdmin) return base;
@@ -171,12 +261,14 @@ export default function TopHeader({
         id: 'top-nav-kelola',
         label: 'Kelola Berkas',
         shortLabel: 'Kelola',
+        title: 'Kelola Berkas',
         icon: NimbusIcons.manage,
         fx: 'pop',
       },
       {
         id: 'top-nav-admin-menu',
         label: activeDropdownItem ? activeDropdownItem.shortLabel : 'Menu Admin',
+        title: activeDropdownItem ? activeDropdownItem.label : 'Menu Admin',
         icon: NimbusIcons.sliders,
         fx: 'spin',
         allowReselect: true,
@@ -198,15 +290,16 @@ export default function TopHeader({
         ),
       },
     ];
-  }, [adalahAdmin, activeDropdownItem, adminMenuOpen]);
+  }, [adalahAdmin, activeDropdownItem, activeVisualItem, adminMenuOpen, visualMenuOpen]);
 
   const activeLiquidIndex = useMemo(() => {
     if (adalahAdmin) {
       if (adminMenuOpen) return 5;
+      if (visualMenuOpen) return 3;
       if (effectiveHalaman === 'beranda') return 0;
       if (effectiveHalaman === 'pantau') return 1;
       if (effectiveHalaman === 'rekap') return 2;
-      if (effectiveHalaman === 'grafik') return 3;
+      if (effectiveHalaman === 'grafik' || effectiveHalaman === 'peta') return 3;
       if (effectiveHalaman === 'kelola') return 4;
       if (activeDropdownItem) return 5;
       return 0;
@@ -217,13 +310,43 @@ export default function TopHeader({
     if (effectiveHalaman === 'peta') return 3;
     if (effectiveHalaman === 'grafik') return 4;
     return 0;
-  }, [adalahAdmin, adminMenuOpen, effectiveHalaman, activeDropdownItem]);
+  }, [adalahAdmin, adminMenuOpen, visualMenuOpen, effectiveHalaman, activeDropdownItem]);
 
-  const navigateWithLiquidLead = (target: HalamanAktif, onNavigate?: () => void) => {
-    setAdminMenuOpen(false);
+  const cancelPendingNav = () => {
     if (navTimerRef.current !== null) {
       window.clearTimeout(navTimerRef.current);
       navTimerRef.current = null;
+    }
+    if (pendingClearTimerRef.current !== null) {
+      window.clearTimeout(pendingClearTimerRef.current);
+      pendingClearTimerRef.current = null;
+    }
+    setPendingNav(null);
+  };
+
+  const navigateFromDropdown = (target: HalamanAktif) => {
+    setAdminMenuOpen(false);
+    setVisualMenuOpen(false);
+    cancelPendingNav();
+    if (target === halamanAktif) return;
+    setPendingNav({ from: halamanAktif, to: target });
+    onPindahHalaman(target);
+    pendingClearTimerRef.current = window.setTimeout(() => {
+      pendingClearTimerRef.current = null;
+      setPendingNav(null);
+    }, 1500);
+  };
+
+  const navigateWithLiquidLead = (target: HalamanAktif, onNavigate?: () => void) => {
+    setAdminMenuOpen(false);
+    setVisualMenuOpen(false);
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    if (pendingClearTimerRef.current !== null) {
+      window.clearTimeout(pendingClearTimerRef.current);
+      pendingClearTimerRef.current = null;
     }
     if (target === halamanAktif) {
       setPendingNav(null);
@@ -243,6 +366,11 @@ export default function TopHeader({
     navTimerRef.current = window.setTimeout(() => {
       navTimerRef.current = null;
       trigger();
+      // Pengaman jika navigasi dibatalkan/tertahan (mis. dialihkan ke modal login)
+      pendingClearTimerRef.current = window.setTimeout(() => {
+        pendingClearTimerRef.current = null;
+        setPendingNav(null);
+      }, 1500);
     }, 180);
   };
 
@@ -250,6 +378,9 @@ export default function TopHeader({
     return () => {
       if (navTimerRef.current !== null) {
         window.clearTimeout(navTimerRef.current);
+      }
+      if (pendingClearTimerRef.current !== null) {
+        window.clearTimeout(pendingClearTimerRef.current);
       }
     };
   }, []);
@@ -269,7 +400,21 @@ export default function TopHeader({
     }
     if (adalahAdmin) {
       if (index === 3) {
-        navigateWithLiquidLead('grafik');
+        if (!visualMenuOpen) {
+          if (anomaliOpen) onToggleAnomali();
+          setAdminMenuOpen(false);
+          const triggerEl = document.getElementById('top-nav-visual-menu');
+          const wrapEl = adminMenuRef.current;
+          if (triggerEl && wrapEl) {
+            const tr = triggerEl.getBoundingClientRect();
+            const wr = wrapEl.getBoundingClientRect();
+            const popoverW = 264;
+            const centeredLeft = tr.left - wr.left + tr.width / 2 - popoverW / 2;
+            const maxLeft = Math.max(0, wr.width - popoverW);
+            setVisualMenuLeft(Math.max(0, Math.min(centeredLeft, maxLeft)));
+          }
+        }
+        setVisualMenuOpen((prev) => !prev);
         return;
       }
       if (index === 4) {
@@ -277,8 +422,9 @@ export default function TopHeader({
         return;
       }
       if (index === 5) {
-        if (!adminMenuOpen && anomaliOpen) {
-          onToggleAnomali();
+        if (!adminMenuOpen) {
+          if (anomaliOpen) onToggleAnomali();
+          setVisualMenuOpen(false);
         }
         setAdminMenuOpen((prev) => !prev);
       }
@@ -294,24 +440,16 @@ export default function TopHeader({
   };
 
   useEffect(() => {
-    setAdminMenuOpen(false);
-  }, [halamanAktif]);
-
-  useEffect(() => {
-    if (anomaliOpen) {
-      setAdminMenuOpen(false);
-    }
-  }, [anomaliOpen]);
-
-  useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
         setAdminMenuOpen(false);
+        setVisualMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setAdminMenuOpen(false);
+        setVisualMenuOpen(false);
       }
     };
     document.addEventListener('click', onDocClick);
@@ -323,8 +461,8 @@ export default function TopHeader({
   }, []);
 
   return (
-    <header className="sticky top-0 z-30 bg-white/85 dark:bg-[#0B1121]/85 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
-      <div className="max-w-[1380px] mx-auto px-2.5 sm:px-5 xl:px-6 min-h-[64px] sm:min-h-[70px] py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 xl:gap-3">
+    <header className="sticky top-0 z-[35] bg-white/85 dark:bg-[#0B1121]/85 backdrop-blur-md border-b border-slate-200/70 dark:border-slate-800/80 transition-colors">
+      <div className="w-full px-2.5 sm:px-5 xl:px-5 2xl:px-6 min-h-[64px] sm:min-h-[70px] py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 xl:gap-3">
         <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 xl:flex-initial xl:shrink-0">
           <button
             type="button"
@@ -390,6 +528,62 @@ export default function TopHeader({
             sound={false}
           />
 
+          {adalahAdmin && visualMenuOpen && (
+            <div
+              id="admin-visual-popover"
+              role="menu"
+              style={{ left: `${visualMenuLeft}px` }}
+              className="absolute top-[calc(100%+10px)] w-[264px] bg-white/95 dark:bg-[#131C33]/95 backdrop-blur-xl rounded-2xl shadow-xl border border-slate-100 dark:border-slate-700/70 p-2 z-50"
+            >
+              <div className="px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                  Visualisasi &amp; Spasial
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                {ADMIN_VISUAL_DROPDOWN_ITEMS.map((item) => {
+                  const aktif = halamanAktif === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`top-nav-visual-${item.id}`}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => navigateFromDropdown(item.id)}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl flex items-start gap-2.5 transition-smooth ${
+                        aktif
+                          ? 'bg-blue-50/80 dark:bg-blue-500/15 text-brand-blue dark:text-sky-300'
+                          : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 shrink-0 ${
+                          aktif
+                            ? 'text-brand-blue dark:text-sky-300'
+                            : 'text-slate-400 dark:text-slate-400'
+                        }`}
+                      >
+                        {item.icon === 'map' ? NimbusIcons.map : NimbusIcons.trend}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-[12.5px] font-semibold leading-snug">
+                          {item.label}
+                        </span>
+                        <span
+                          className={`block text-[11px] mt-0.5 leading-snug ${
+                            aktif ? 'text-brand-blue/75 dark:text-sky-300/80' : 'text-slate-400'
+                          }`}
+                        >
+                          {item.desc}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {adalahAdmin && adminMenuOpen && (
             <div
               id="admin-nav-popover"
@@ -410,10 +604,7 @@ export default function TopHeader({
                       id={`top-nav-admin-${item.id}`}
                       type="button"
                       role="menuitem"
-                      onClick={() => {
-                        setAdminMenuOpen(false);
-                        onPindahHalaman(item.id);
-                      }}
+                      onClick={() => navigateFromDropdown(item.id)}
                       className={`w-full text-left px-3 py-2 rounded-xl transition-smooth ${
                         aktif
                           ? 'bg-blue-50/80 dark:bg-blue-500/15 text-brand-blue dark:text-sky-300'
@@ -442,6 +633,7 @@ export default function TopHeader({
               type="button"
               onClick={() => {
                 setAdminMenuOpen(false);
+                setVisualMenuOpen(false);
                 onToggleAnomali();
               }}
               title="Ringkasan Kondisi Data Aktif"
@@ -495,7 +687,10 @@ export default function TopHeader({
                     <button
                       key={it.kode}
                       type="button"
-                      onClick={() => onSelectKondisiAnomali(it.kode)}
+                      onClick={() => {
+                        cancelPendingNav();
+                        onSelectKondisiAnomali(it.kode);
+                      }}
                       className="w-full py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/5 rounded-lg px-2 transition-smooth"
                     >
                       <p className="font-semibold text-slate-800 dark:text-slate-100">{it.judul}</p>
@@ -531,7 +726,10 @@ export default function TopHeader({
                     <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
-                        onClick={() => onBukaTinjauSync?.()}
+                        onClick={() => {
+                          cancelPendingNav();
+                          onBukaTinjauSync?.();
+                        }}
                         className="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-blue hover:bg-brand-blueDark text-white text-[11px] font-semibold transition-smooth"
                       >
                         Tinjau Masalah Saja
@@ -552,10 +750,12 @@ export default function TopHeader({
             )}
           </div>
 
-          <ThemeToggleButton
-            size="sm"
-            className="sm:w-[62px] sm:h-[28px] 2xl:w-[74px] 2xl:h-[31px]"
-          />
+          <div className={adalahAdmin ? 'hidden min-[400px]:flex items-center' : 'flex items-center'}>
+            <ThemeToggleButton
+              size="sm"
+              className="max-sm:w-[56px] max-sm:h-[25px] sm:w-[62px] sm:h-[28px] 2xl:w-[68px] 2xl:h-[29px]"
+            />
+          </div>
 
           <div id="top-role-action-area" className="flex items-center gap-1 sm:gap-1.5 xl:gap-2">
             {adalahAdmin ? (
@@ -565,7 +765,7 @@ export default function TopHeader({
                   onClick={onTambahBerkas}
                   aria-label="Tambah Berkas Baru"
                   title="Tambah Berkas Baru"
-                  className="w-9 h-9 justify-center sm:w-auto sm:h-9 2xl:h-10 sm:px-2.5 xl:px-3 2xl:px-3.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-auto sm:h-9 2xl:h-10 sm:px-2.5 xl:px-3 2xl:px-3.5 rounded-xl bg-brand-blue hover:bg-brand-blueDark text-white text-[12px] sm:text-[12.5px] font-semibold shadow-blue-glow flex items-center gap-1.5 whitespace-nowrap transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-blue focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0B1121]"
                 >
                   <svg
                     className="w-4 h-4 sm:hidden shrink-0"
@@ -585,7 +785,7 @@ export default function TopHeader({
                   onClick={onKeluarSesi}
                   title="Keluar dari Dashboard Admin"
                   aria-label="Keluar Admin"
-                  className="w-9 h-9 justify-center sm:w-9 sm:px-0 2xl:w-auto 2xl:h-10 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth"
+                  className="w-9 h-9 justify-center sm:w-9 sm:px-0 2xl:w-auto 2xl:h-10 2xl:px-3 rounded-xl bg-[#F4F7FB] dark:bg-[#131B31] hover:bg-rose-50 dark:hover:bg-rose-500/15 border border-slate-200/70 dark:border-slate-700/60 hover:border-rose-200 dark:hover:border-rose-400/40 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0B1121]"
                 >
                   <svg
                     className="w-3.5 h-3.5 shrink-0"

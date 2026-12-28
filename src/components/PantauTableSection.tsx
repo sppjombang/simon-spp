@@ -949,7 +949,7 @@ export default function PantauTableSection({
         id="pantau-table-scroll"
         onScroll={syncScrollMetrics}
         onMouseDown={handleTableMouseDown}
-        className={`overflow-auto max-h-[68vh] sm:max-h-[72vh] border border-slate-200/80 dark:border-slate-700/60 rounded-2xl bg-white dark:bg-[#10172A] ${
+        className={`isolate overflow-auto max-h-[68vh] sm:max-h-[72vh] border border-slate-200/80 dark:border-slate-700/60 rounded-2xl bg-white dark:bg-[#10172A] ${
           maxScrollX > 0 ? (isDragging ? 'cursor-grabbing select-none' : 'cursor-grab') : ''
         }`}
       >

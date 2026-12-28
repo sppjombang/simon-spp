@@ -44,7 +44,7 @@ export default function Sidebar({
         <div
           id="mobile-sidebar-backdrop"
           onClick={onCloseMobile}
-          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 xl:hidden"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[38] xl:hidden"
         />
       )}
 
@@ -151,32 +151,30 @@ export default function Sidebar({
                 </span>
               </button>
 
-              {peran !== 'ADMIN' && (
-                <button
-                  type="button"
-                  onClick={() => onPindahHalaman('peta')}
-                  id="nav-peta"
-                  className={getBtnClass('peta')}
-                >
-                  <span className="flex items-center gap-3.5">
-                    <svg
-                      className="w-[18px] h-[18px] opacity-85"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M9 4.5 3.5 7v12.5L9 17l6 2.5 5.5-2.5V4.5L15 7Z"
-                      />
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 4.5V17M15 7v12.5" />
-                    </svg>
-                    <span>Peta Desa</span>
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => onPindahHalaman('peta')}
+                id="nav-peta"
+                className={getBtnClass('peta')}
+              >
+                <span className="flex items-center gap-3.5">
+                  <svg
+                    className="w-[18px] h-[18px] opacity-85"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M9 4.5 3.5 7v12.5L9 17l6 2.5 5.5-2.5V4.5L15 7Z"
+                    />
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 4.5V17M15 7v12.5" />
+                  </svg>
+                  <span>Peta Desa</span>
+                </span>
+              </button>
 
               <button
                 type="button"

@@ -95,7 +95,7 @@ select.select-clean {
 .table-freeze-header thead th {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 15;
   background-color: #F7F9FC;
   box-shadow: inset 0 -1px 0 #E2E8F0;
 }
@@ -130,11 +130,11 @@ html.dark .table-freeze-header thead th {
     box-shadow: -4px 0 8px -4px rgba(15, 23, 42, 0.08);
   }
   .table-freeze-header thead th.sticky-col-left {
-    z-index: 30;
+    z-index: 20;
     box-shadow: 4px 0 8px -4px rgba(15, 23, 42, 0.08), inset 0 -1px 0 #E2E8F0;
   }
   .table-freeze-header thead th.sticky-col-right {
-    z-index: 30;
+    z-index: 20;
     box-shadow: -4px 0 8px -4px rgba(15, 23, 42, 0.08), inset 0 -1px 0 #E2E8F0;
   }
   html.dark .sticky-col-left,
@@ -1259,9 +1259,9 @@ html.dark .floo-signin .foot-link:hover {
   z-index: 1;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6.5px;
   height: 36px;
-  padding: 0 12px;
+  padding: 0 11px;
   border: 0;
   border-radius: 999px;
   background: none;
@@ -1280,15 +1280,27 @@ html.dark .floo-signin .foot-link:hover {
 @media (min-width: 1536px) {
   .nimbus-item {
     height: 38px;
-    padding: 0 14px;
+    padding: 0 11.5px;
+    font-size: 12.5px;
+    gap: 6.5px;
+  }
+}
+
+@media (min-width: 1720px) {
+  .nimbus-item {
+    padding: 0 13.5px;
     font-size: 13px;
-    gap: 7.5px;
+    gap: 7px;
   }
 }
 
 .nimbus-item:hover,
 .nimbus-item[aria-current="page"] {
   color: var(--n-fg);
+}
+
+.nimbus-nav[data-tone="dark"] .nimbus-item[aria-current="page"] {
+  text-shadow: 0 1px 2px rgba(2, 6, 23, 0.42);
 }
 
 .nimbus-item:focus-visible {
