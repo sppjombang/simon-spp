@@ -3,6 +3,7 @@ import {
   ambilNilaiMetrik,
   bangunAgregasiSpasial,
   hitungSkalaChoropleth,
+  METRIK_PETA_LIST,
   normalisasiKunciWilayah,
 } from '@/lib/spatial-engine';
 import type { BerkasRecord, FiturDesaMeta } from '@/types/simon';
@@ -164,5 +165,23 @@ describe('spatial-engine', () => {
     expect(skalaPersen.classify(hasil.perDesa.get('WONOSALAM::SUMBERJO'))).toBe(0); // 0%
     expect(skalaPersen.classify(hasil.perDesa.get('KABUH::SUMBERRINGIN'))).toBe(-1); // 0 berkas
     expect(ambilNilaiMetrik(hasil.perDesa.get('KABUH::SUMBERRINGIN'), 'persenTuntas')).toBe(-1);
+  });
+
+  it('menjamin gradasi warna choropleth semakin tinggi nilai semakin gelap di mode terang maupun gelap', () => {
+    const luminansi = (hex: string): number => {
+      const r = parseInt(hex.slice(1, 3), 16) / 255;
+      const g = parseInt(hex.slice(3, 5), 16) / 255;
+      const b = parseInt(hex.slice(5, 7), 16) / 255;
+      const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+
+    for (const cfg of METRIK_PETA_LIST) {
+      for (const palette of [cfg.paletteLight, cfg.paletteDark]) {
+        for (let i = 1; i < palette.length; i++) {
+          expect(luminansi(palette[i])).toBeLessThan(luminansi(palette[i - 1]));
+        }
+      }
+    }
   });
 });

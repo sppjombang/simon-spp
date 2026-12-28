@@ -81,7 +81,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: 'berkas',
     deskripsi: 'Sebaran jumlah seluruh berkas OPNAME di tiap desa.',
     paletteLight: ['#DBEAFE', '#93C5FD', '#3B82F6', '#1D4ED8', '#1E3A8A'],
-    paletteDark: ['#172554', '#1E3A8A', '#2563EB', '#38BDF8', '#7DD3FC'],
+    paletteDark: ['#BFDBFE', '#60A5FA', '#3B82F6', '#1D4ED8', '#1E3A8A'],
     accentHex: '#257CFF',
   },
   {
@@ -91,7 +91,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: 'berkas',
     deskripsi: 'Konsentrasi berkas aktif yang belum selesai (non-PHP/Ditutup).',
     paletteLight: ['#FEF3C7', '#FCD34D', '#F59E0B', '#D97706', '#92400E'],
-    paletteDark: ['#451A03', '#78350F', '#B45309', '#F59E0B', '#FCD34D'],
+    paletteDark: ['#FDE68A', '#FBBF24', '#D97706', '#B45309', '#78350F'],
     accentHex: '#F59E0B',
   },
   {
@@ -101,7 +101,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: 'berkas',
     deskripsi: 'Hotspot berkas ukur yang belum disetor Petugas Ukur (PU).',
     paletteLight: ['#FFEDD5', '#FDBA74', '#FB923C', '#EA580C', '#9A3412'],
-    paletteDark: ['#431407', '#7C2D12', '#C2410C', '#FB923C', '#FDBA74'],
+    paletteDark: ['#FED7AA', '#FB923C', '#EA580C', '#C2410C', '#7C2D12'],
     accentHex: '#EA580C',
   },
   {
@@ -111,7 +111,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: 'berkas',
     deskripsi: 'Desa dengan berkas belum tuntas yang bertahan lebih dari 14 hari.',
     paletteLight: ['#FFE4E6', '#FDA4AF', '#FB7185', '#E11D48', '#881337'],
-    paletteDark: ['#4C0519', '#881337', '#BE123C', '#FB7185', '#FDA4AF'],
+    paletteDark: ['#FECDD3', '#FB7185', '#E11D48', '#BE123C', '#881337'],
     accentHex: '#E11D48',
   },
   {
@@ -121,7 +121,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: '%',
     deskripsi: 'Capaian persentase penyelesaian berkas pada tiap desa.',
     paletteLight: ['#D1FAE5', '#6EE7B7', '#34D399', '#059669', '#065F46'],
-    paletteDark: ['#022C22', '#064E3B', '#047857', '#10B981', '#6EE7B7'],
+    paletteDark: ['#A7F3D0', '#34D399', '#10B981', '#047857', '#064E3B'],
     accentHex: '#10B981',
   },
   {
@@ -131,7 +131,7 @@ export const METRIK_PETA_LIST: readonly MetrikPetaConfig[] = [
     satuan: 'berkas',
     deskripsi: 'Sebaran berkas ganda, tahun/tanggal janggal, atau tidak di unggahan terakhir.',
     paletteLight: ['#F3E8FF', '#D8B4FE', '#A855F7', '#7E22CE', '#581C87'],
-    paletteDark: ['#2E1065', '#4C1D95', '#6D28D9', '#A855F7', '#D8B4FE'],
+    paletteDark: ['#E9D5FF', '#C084FC', '#A855F7', '#7E22CE', '#4C1D95'],
     accentHex: '#9333EA',
   },
 ];
