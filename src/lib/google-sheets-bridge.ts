@@ -5,12 +5,15 @@ import type {
   BerkasRecord,
   GoogleSheetConfig,
   SheetSyncStatusResult,
+  SpkPreflightLastRow,
+  SpkVerifiedRow,
 } from '@/types/simon';
 
 export { formatWaktuWib };
 
 const SINGLE_SYNC_TIMEOUT_MS = 12_000;
 const BULK_SYNC_TIMEOUT_MS = 28_000;
+const SPK_BATCH_SYNC_TIMEOUT_MS = 38_000;
 
 export interface BridgeBerkasPayload {
   id: string;
@@ -450,5 +453,208 @@ export async function syncDeleteBerkasFromSheets(
       res.data.action === 'deleted'
         ? 'Baris dihapus dari Google Sheets'
         : 'Baris tidak ditemukan di Google Sheets (tidak ada yang dihapus)',
+  };
+}
+
+export interface BridgeSpkInsertedRow {
+  id: string;
+  berkas: string;
+  noBerkas: string;
+  tahun: string;
+  rowExcel: number;
+}
+
+export interface BridgeSpkSkippedDuplicate {
+  id?: string;
+  berkas: string;
+  noBerkas?: string;
+  tahun?: string;
+  nama?: string;
+  existingRowExcel?: number | null;
+  reason?: string;
+}
+
+interface BridgeSpkBatchRawResponse {
+  ok: boolean;
+  message?: string;
+  action?: 'batch_inserted' | 'all_duplicates';
+  sheetName?: string;
+  startRow?: number;
+  endRow?: number;
+  insertedCount?: number;
+  insertedRows?: BridgeSpkInsertedRow[];
+  skippedDuplicates?: BridgeSpkSkippedDuplicate[];
+  verifiedRows?: SpkVerifiedRow[];
+}
+
+export type BridgeSpkBatchResult =
+  | {
+      ok: true;
+      sheetName: string;
+      startRow?: number;
+      endRow?: number;
+      insertedCount: number;
+      insertedRows: BridgeSpkInsertedRow[];
+      skippedDuplicates: BridgeSpkSkippedDuplicate[];
+      verifiedRows: SpkVerifiedRow[];
+    }
+  | {
+      ok: false;
+      code?: 'APPS_SCRIPT_OUTDATED' | 'NOT_CONFIGURED' | 'BRIDGE_ERROR';
+      message: string;
+      status?: number;
+    };
+
+/**
+ * Menambahkan batch berkas SPK baru (append-only, anti-overwrite) ke tab OPNAME di Google Sheets
+ * sekaligus membaca kembali baris yang baru ditambahkan untuk verifikasi akhir otomatis.
+ */
+export async function syncAppendSpkBatchToSheets(
+  cfg: GoogleSheetConfig,
+  records: BerkasRecord[]
+): Promise<BridgeSpkBatchResult> {
+  if (!cfg.appsScriptUrl || !cfg.bridgeToken) {
+    return {
+      ok: false,
+      code: 'NOT_CONFIGURED',
+      message: 'Koneksi 2 arah Google Apps Script belum dikonfigurasi.',
+    };
+  }
+
+  const res = await callAppsScriptBridge<BridgeSpkBatchRawResponse>(
+    cfg.appsScriptUrl,
+    {
+      token: cfg.bridgeToken,
+      action: 'append_spk_batch',
+      sheetName: cfg.namaSheet || '',
+      records: records.map(serializeBerkasForBridge),
+    },
+    SPK_BATCH_SYNC_TIMEOUT_MS
+  );
+
+  if (!res.ok) {
+    if (/aksi tidak dikenali.*append_spk_batch/i.test(res.message)) {
+      return {
+        ok: false,
+        code: 'APPS_SCRIPT_OUTDATED',
+        status: 409,
+        message:
+          'Google Apps Script Anda perlu diperbarui sekali agar mendukung input batch SPK + verifikasi otomatis. Salin skrip terbaru lalu klik Deploy -> Manage deployments -> Edit -> New version.',
+      };
+    }
+    return {
+      ok: false,
+      code: 'BRIDGE_ERROR',
+      status: res.status,
+      message: res.message,
+    };
+  }
+
+  return {
+    ok: true,
+    sheetName: res.data.sheetName || cfg.namaSheet || 'OPNAME',
+    startRow: typeof res.data.startRow === 'number' ? res.data.startRow : undefined,
+    endRow: typeof res.data.endRow === 'number' ? res.data.endRow : undefined,
+    insertedCount: Number(res.data.insertedCount || 0),
+    insertedRows: Array.isArray(res.data.insertedRows) ? res.data.insertedRows : [],
+    skippedDuplicates: Array.isArray(res.data.skippedDuplicates)
+      ? res.data.skippedDuplicates
+      : [],
+    verifiedRows: Array.isArray(res.data.verifiedRows) ? res.data.verifiedRows : [],
+  };
+}
+
+interface BridgeSpkCheckRawResponse {
+  ok: boolean;
+  message?: string;
+  sheetName?: string;
+  lastDataRow?: number;
+  nextStartRow?: number;
+  nextEndRow?: number;
+  readyCount?: number;
+  lastRowSummary?: SpkPreflightLastRow | null;
+  skippedDuplicates?: BridgeSpkSkippedDuplicate[];
+}
+
+export type BridgeSpkCheckResult =
+  | {
+      ok: true;
+      sheetName: string;
+      lastDataRow: number;
+      nextStartRow: number;
+      nextEndRow: number;
+      readyCount: number;
+      lastRowSummary: SpkPreflightLastRow | null;
+      skippedDuplicates: BridgeSpkSkippedDuplicate[];
+    }
+  | {
+      ok: false;
+      code?: 'APPS_SCRIPT_OUTDATED' | 'NOT_CONFIGURED' | 'BRIDGE_ERROR';
+      message: string;
+      status?: number;
+    };
+
+/**
+ * Mengecek posisi baris kosong berikutnya, baris terakhir aktual (termasuk deteksi baris setengah terisi),
+ * dan duplikasi live di tab OPNAME Google Sheets secara read-only sebelum pengiriman.
+ */
+export async function checkSpkTargetInSheets(
+  cfg: GoogleSheetConfig,
+  items: { noBerkas: string; tahun: string; nama?: string }[]
+): Promise<BridgeSpkCheckResult> {
+  if (!cfg.appsScriptUrl || !cfg.bridgeToken) {
+    return {
+      ok: false,
+      code: 'NOT_CONFIGURED',
+      message: 'Koneksi 2 arah Google Apps Script belum dikonfigurasi.',
+    };
+  }
+
+  const res = await callAppsScriptBridge<BridgeSpkCheckRawResponse>(
+    cfg.appsScriptUrl,
+    {
+      token: cfg.bridgeToken,
+      action: 'check_spk_target',
+      sheetName: cfg.namaSheet || '',
+      records: items.map((it) => ({
+        berkas: `${it.noBerkas}/${it.tahun}`,
+        noBerkas: it.noBerkas,
+        tahun: it.tahun,
+        noBerkasUkur: `${it.noBerkas}/${it.tahun}`,
+        nama: it.nama || '',
+      })),
+    },
+    SINGLE_SYNC_TIMEOUT_MS
+  );
+
+  if (!res.ok) {
+    if (/aksi tidak dikenali.*check_spk_target/i.test(res.message)) {
+      return {
+        ok: false,
+        code: 'APPS_SCRIPT_OUTDATED',
+        status: 409,
+        message:
+          'Google Apps Script perlu diperbarui sekali agar mendukung pengecekan baris live anti-bentrok. Salin skrip terbaru lalu Deploy -> Manage deployments -> Edit -> New version.',
+      };
+    }
+    return {
+      ok: false,
+      code: 'BRIDGE_ERROR',
+      status: res.status,
+      message: res.message,
+    };
+  }
+
+  return {
+    ok: true,
+    sheetName: res.data.sheetName || cfg.namaSheet || 'OPNAME',
+    lastDataRow: Number(res.data.lastDataRow || 0),
+    nextStartRow: Number(res.data.nextStartRow || 0),
+    nextEndRow: Number(res.data.nextEndRow || 0),
+    readyCount: Number(res.data.readyCount || 0),
+    lastRowSummary: res.data.lastRowSummary ?? null,
+    skippedDuplicates: Array.isArray(res.data.skippedDuplicates)
+      ? res.data.skippedDuplicates
+      : [],
   };
 }

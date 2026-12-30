@@ -220,6 +220,39 @@ export const perubahanQuerySchema = z.object({
   limit: z.coerce.number().int().min(10).max(200).optional().default(50),
 });
 
+const spkCommitItemSchema = z.object({
+  sourceRowExcel: z.number().int().min(1).max(1_000_000).optional(),
+  noBerkas: z.string().trim().min(1, 'Nomor berkas wajib diisi.').max(64),
+  tahun: z
+    .string()
+    .trim()
+    .regex(/^\d{4}$/, 'Tahun berkas harus 4 digit (contoh: 2026).'),
+  nama: z.string().trim().min(1, 'Nama pemohon wajib diisi.').max(500),
+  desa: z.string().trim().min(1, 'Nama desa wajib diisi.').max(160),
+  kecamatanAsli: z.string().trim().min(1, 'Nama kecamatan wajib diisi.').max(160),
+  permohonan: z.string().trim().min(1, 'Jenis permohonan wajib diisi.').max(500),
+  namaPU: z.string().trim().min(1, 'Nama Petugas Ukur (PU) wajib diisi.').max(160),
+  tglSPKISO: isoDateParam,
+});
+
+export const spkCommitBodySchema = z.object({
+  items: z
+    .array(spkCommitItemSchema)
+    .min(1, 'Pilih minimal 1 berkas SPK untuk diinput.')
+    .max(200, 'Maksimal 200 berkas SPK per pengiriman agar proses tetap cepat dan aman.'),
+  skipSheetsSync: z.boolean().optional().default(false),
+});
+
+const spkMappingItemSchema = z.object({
+  mentah: z.string().trim().min(1, 'Nilai asal tidak boleh kosong.').max(200),
+  standar: z.string().trim().min(1, 'Nilai baku tidak boleh kosong.').max(240),
+});
+
+export const spkConfigPutSchema = z.object({
+  pemetaanPU: z.array(spkMappingItemSchema).max(500),
+  pemetaanPermohonan: z.array(spkMappingItemSchema).max(500),
+});
+
 /**
  * Membaca body JSON dengan batas ukuran eksplisit (anti-DoS) serta validasi Zod.
  */

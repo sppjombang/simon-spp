@@ -620,6 +620,7 @@ function KelolaContent() {
         kelolaHalaman={kelolaHalaman}
         onKembaliPantau={() => router.push('/admin/pantau')}
         onSimpanSnapshotManual={handleSimpanSnapshotManual}
+        onBukaInputSpk={() => router.push('/admin/spk')}
         onBukaPengaturanSheets={() => router.push('/admin/unggah')}
         onEksporExcelKelola={async (filtered) => {
           if (filtered.length === 0) {

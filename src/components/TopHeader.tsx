@@ -65,6 +65,12 @@ const ADMIN_DROPDOWN_ITEMS: {
   desc: string;
 }[] = [
   {
+    id: 'spk',
+    label: 'Input SPK (Data Ukur)',
+    shortLabel: 'Input SPK',
+    desc: 'Input berkas SPK dari DATA UKUR ke OPNAME',
+  },
+  {
     id: 'unggah',
     label: 'Impor Excel / Sheets',
     shortLabel: 'Impor Data',

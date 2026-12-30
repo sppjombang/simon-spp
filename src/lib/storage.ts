@@ -2,6 +2,8 @@ import {
   DEFAULT_IZIN_KETERANGAN,
   DEFAULT_NAMA_PETUGAS,
   DEFAULT_PEMETAAN_STATUS,
+  DEFAULT_SPK_PEMETAAN_PERMOHONAN,
+  DEFAULT_SPK_PEMETAAN_PU,
   DEFAULT_TAMPILAN_KOLOM_USER,
 } from '@/data/constants';
 import { DEFAULT_PETUGAS_DIKENAL } from '@/data/opname-seed';
@@ -17,13 +19,54 @@ import type {
   PersistedAppState,
   RiwayatUnggahanItem,
   SimonConfig,
+  SpkConfig,
+  SpkMappingItem,
   TampilanKolomUser,
 } from '@/types/simon';
+
+export function buatDefaultSpkConfig(): SpkConfig {
+  return {
+    pemetaanPU: structuredClone(DEFAULT_SPK_PEMETAAN_PU),
+    pemetaanPermohonan: structuredClone(DEFAULT_SPK_PEMETAAN_PERMOHONAN),
+  };
+}
+
+function normalisasiSpkMappingList(
+  raw: unknown,
+  fallback: SpkMappingItem[]
+): SpkMappingItem[] {
+  if (!Array.isArray(raw)) return structuredClone(fallback);
+  const seen = new Set<string>();
+  const out: SpkMappingItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const mentah = String(r.mentah ?? '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 200);
+    const standar = String(r.standar ?? '').trim().replace(/\s+/g, ' ').slice(0, 240);
+    if (!mentah || !standar || seen.has(mentah)) continue;
+    seen.add(mentah);
+    out.push({ mentah, standar });
+  }
+  return out;
+}
+
+export function migrasiSpkConfig(raw: unknown): SpkConfig {
+  if (!raw || typeof raw !== 'object') return buatDefaultSpkConfig();
+  const r = raw as Record<string, unknown>;
+  return {
+    pemetaanPU: normalisasiSpkMappingList(r.pemetaanPU, DEFAULT_SPK_PEMETAAN_PU),
+    pemetaanPermohonan: normalisasiSpkMappingList(
+      r.pemetaanPermohonan,
+      DEFAULT_SPK_PEMETAAN_PERMOHONAN
+    ),
+  };
+}
 
 export function buatDefaultConfig(): SimonConfig {
   return {
     izinKeterangan: { ...DEFAULT_IZIN_KETERANGAN },
     tampilanKolomUser: { ...DEFAULT_TAMPILAN_KOLOM_USER },
+    spkConfig: buatDefaultSpkConfig(),
     tabelPemetaanStatus: structuredClone(DEFAULT_PEMETAAN_STATUS),
     tabelNamaPetugas: structuredClone(DEFAULT_NAMA_PETUGAS),
     petugasDikenal: [...DEFAULT_PETUGAS_DIKENAL],

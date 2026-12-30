@@ -44,6 +44,7 @@ interface KelolaViewProps {
   kelolaHalaman: number;
   onKembaliPantau: () => void;
   onSimpanSnapshotManual: () => void;
+  onBukaInputSpk?: () => void;
   onBukaPengaturanSheets?: () => void;
   onEksporExcelKelola: (filtered: BerkasRecord[]) => void;
   onBukaModalForm: (idBerkas: string | null) => void;
@@ -211,6 +212,7 @@ export default function KelolaView({
   kelolaHalaman,
   onKembaliPantau,
   onSimpanSnapshotManual,
+  onBukaInputSpk,
   onBukaPengaturanSheets,
   onEksporExcelKelola,
   onBukaModalForm,
@@ -450,6 +452,16 @@ export default function KelolaView({
           </div>
 
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5 shrink-0">
+            {onBukaInputSpk && (
+              <button
+                type="button"
+                id="btn-kelola-input-spk"
+                onClick={onBukaInputSpk}
+                className="h-10 px-3.5 rounded-xl border border-brand-blue/40 bg-blue-50/75 dark:bg-blue-500/15 hover:bg-blue-100/80 dark:hover:bg-blue-500/25 text-xs font-bold text-brand-blue dark:text-sky-300 transition-smooth flex items-center justify-center"
+              >
+                Input SPK (Data Ukur)
+              </button>
+            )}
             <button
               type="button"
               onClick={onSimpanSnapshotManual}

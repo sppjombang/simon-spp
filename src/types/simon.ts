@@ -18,6 +18,7 @@ export type HalamanAktif =
   | 'peta'
   | 'grafik'
   | 'kelola'
+  | 'spk'
   | 'unggah'
   | 'riwayat'
   | 'perubahan'
@@ -316,11 +317,162 @@ export interface SimonConfig {
   izinKeterangan: IzinKeterangan;
   tampilanKolomUser: TampilanKolomUser;
   googleSheet?: GoogleSheetConfig;
+  spkConfig?: SpkConfig;
   tabelPemetaanStatus: PemetaanStatus[];
   tabelNamaPetugas: AliasPetugas[];
   petugasDikenal: string[];
   versiUnggahanAktif: string;
   laporanSyncTerakhir?: LaporanTemuanSync;
+}
+
+export interface SpkMappingItem {
+  mentah: string;
+  standar: string;
+}
+
+export interface SpkConfig {
+  pemetaanPU: SpkMappingItem[];
+  pemetaanPermohonan: SpkMappingItem[];
+}
+
+export type SpkInputMode = 'PASTE_LIST' | 'AUTO_DETECT';
+
+export interface DataUkurRawRow {
+  rowExcel: number;
+  berkasRaw: string;
+  urutRaw: string;
+  noSpk: string;
+  tglEntryRaw: string;
+  tglSpkRaw: string;
+  namaRaw: string;
+  desaRaw: string;
+  kecamatanRaw: string;
+  jenisKegiatanRaw: string;
+  puTerdeteksi: string[];
+  pembantuUkur: string[];
+}
+
+export interface DataUkurParseResult {
+  sheetName: string;
+  totalRowsScanned: number;
+  totalValidRows: number;
+  totalRows2026: number;
+  puColumnsDetected: string[];
+  rows: DataUkurRawRow[];
+  parseTimeMs: number;
+}
+
+export interface SpkExistingIndexItem {
+  id: string;
+  noBerkas: string;
+  tahun: string;
+  berkas: string;
+  rowExcel?: number;
+  nama: string;
+  posisiAsli: string;
+  tglSPKISO: string;
+}
+
+export interface SpkCandidateRecord {
+  uid: string;
+  sourceRowExcel: number;
+  noBerkas: string;
+  tahun: string;
+  kunci: string;
+  noSpk: string;
+  namaRaw: string;
+  nama: string;
+  desaRaw: string;
+  desa: string;
+  kecamatanRaw: string;
+  kecamatan: string;
+  jenisKegiatanRaw: string;
+  permohonan: string;
+  puRawList: string[];
+  namaPU: string;
+  tglSpkRaw: string;
+  tglSPKISO: string;
+  tglSPKTeks: string;
+  posisiAsli: string;
+  tanggalPosisiISO: string;
+  sudahAdaDiOpname: boolean;
+  existingInfo?: SpkExistingIndexItem;
+  peringatan: string[];
+  peringatanKritis: boolean;
+  wilayahValidPeta: boolean;
+  saranWilayah?: string;
+}
+
+export interface SpkCommitItemInput {
+  sourceRowExcel?: number;
+  noBerkas: string;
+  tahun: string;
+  nama: string;
+  desa: string;
+  kecamatanAsli: string;
+  permohonan: string;
+  namaPU: string;
+  tglSPKISO: string;
+}
+
+export interface SpkVerifiedRow {
+  rowExcel: number;
+  noBerkas: string;
+  tahun: string;
+  berkas: string;
+  nama: string;
+  desa: string;
+  kecamatan: string;
+  permohonan: string;
+  namaPU: string;
+  tglSPKDisplay: string;
+  posisiDisplay: string;
+  tglPosisiDisplay: string;
+  kolomProgresKosong: boolean;
+  tanggalSesuaiFormat: boolean;
+}
+
+export interface SpkSkippedDuplicateItem {
+  kunci: string;
+  nama: string;
+  sumber: 'DATABASE' | 'GOOGLE_SHEETS';
+  existingRowExcel?: number;
+  alasan: string;
+}
+
+export interface SpkCommitResponse {
+  ok: boolean;
+  code?: 'APPS_SCRIPT_OUTDATED' | 'SHEETS_ERROR' | 'ALL_DUPLICATES';
+  message: string;
+  insertedCount: number;
+  insertedRecords: BerkasRecord[];
+  verifiedRows: SpkVerifiedRow[];
+  skippedDuplicates: SpkSkippedDuplicateItem[];
+  sheetSync: SheetSyncStatusResult;
+  sheetRange?: { startRow: number; endRow: number; sheetName: string };
+}
+
+export interface SpkPreflightLastRow {
+  rowExcel: number;
+  berkas: string;
+  nama: string;
+  posisi: string;
+  filledColCount: number;
+  isPartialRow: boolean;
+}
+
+export interface SpkPreflightResponse {
+  ok: boolean;
+  code?: 'APPS_SCRIPT_OUTDATED' | 'NOT_CONFIGURED' | 'SHEETS_ERROR';
+  message: string;
+  checkedAt?: string;
+  sheetName?: string;
+  lastDataRow?: number;
+  nextStartRow?: number;
+  nextEndRow?: number;
+  readyCount?: number;
+  lastRowSummary?: SpkPreflightLastRow | null;
+  liveDuplicates: SpkSkippedDuplicateItem[];
 }
 
 export interface PersistedAppState {

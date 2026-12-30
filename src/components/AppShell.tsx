@@ -37,6 +37,7 @@ const ROUTE_MAP: Record<HalamanAktif, string> = {
   peta: '/peta',
   grafik: '/grafik',
   kelola: '/admin/kelola',
+  spk: '/admin/spk',
   unggah: '/admin/unggah',
   riwayat: '/admin/riwayat',
   perubahan: '/admin/perubahan',
@@ -55,6 +56,7 @@ function pathnameToHalaman(pathname: string): HalamanAktif {
   if (pathname.startsWith('/peta')) return 'peta';
   if (pathname.startsWith('/grafik')) return 'grafik';
   if (pathname.startsWith('/admin/kelola')) return 'kelola';
+  if (pathname.startsWith('/admin/spk')) return 'spk';
   if (pathname.startsWith('/admin/unggah')) return 'unggah';
   if (pathname.startsWith('/admin/riwayat')) return 'riwayat';
   if (pathname.startsWith('/admin/perubahan')) return 'perubahan';

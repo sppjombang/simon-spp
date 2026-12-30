@@ -93,6 +93,14 @@ function doPost(e) {
         return handleDeleteBerkas_(ss, body);
       }));
     }
+    if (action === 'append_spk_batch') {
+      return jsonResponse_(withScriptLock_(function () {
+        return handleAppendSpkBatch_(ss, body);
+      }));
+    }
+    if (action === 'check_spk_target') {
+      return jsonResponse_(handleCheckSpkTarget_(ss, body));
+    }
 
     return jsonResponse_({ ok: false, message: 'Aksi tidak dikenali: ' + action });
   } catch (err) {
@@ -495,9 +503,204 @@ function parseIsoToCellValue_(isoVal, tz) {
   return s;
 }
 
-function copyRowFormatFromSheet_(sheet, layout, targetStartRow1, numRows) {
-  if (numRows < 1 || layout.lastRow < layout.dataStartRow1 || layout.lastCol < 1) return;
-  var srcRow1 = layout.lastRow;
+function isRowOccupied_(valsRow, formulasRow) {
+  var c, v, f;
+  var len = valsRow ? valsRow.length : 0;
+  for (c = 0; c < len; c++) {
+    v = valsRow[c];
+    if (v != null && String(v).trim() !== '') {
+      return true;
+    }
+    if (formulasRow && formulasRow[c] && String(formulasRow[c]).trim() !== '') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findLastDataRow_(sheet, layout) {
+  var liveLastRow = Math.max(layout.lastRow, sheet.getLastRow());
+  if (liveLastRow < layout.dataStartRow1 || layout.lastCol < 1) {
+    return layout.dataStartRow1 - 1;
+  }
+  var numRows = liveLastRow - layout.dataStartRow1 + 1;
+  var range = sheet.getRange(layout.dataStartRow1, 1, numRows, layout.lastCol);
+  var vals = range.getValues();
+  var formulas = range.getFormulas();
+
+  var i;
+  for (i = vals.length - 1; i >= 0; i--) {
+    if (isRowOccupied_(vals[i], formulas[i])) {
+      return layout.dataStartRow1 + i;
+    }
+  }
+  return layout.dataStartRow1 - 1;
+}
+
+function isRowRangeCompletelyEmpty_(sheet, startRow1, numRows, lastCol) {
+  if (numRows < 1 || lastCol < 1) {
+    return { empty: true, lastOccupiedOffset: -1 };
+  }
+  var maxRows = sheet.getMaxRows();
+  if (startRow1 > maxRows) {
+    return { empty: true, lastOccupiedOffset: -1 };
+  }
+  var rowsToCheck = Math.min(numRows, maxRows - startRow1 + 1);
+  var range = sheet.getRange(startRow1, 1, rowsToCheck, lastCol);
+  var vals = range.getValues();
+  var formulas = range.getFormulas();
+
+  var lastOccupied = -1;
+  var i;
+  for (i = 0; i < vals.length; i++) {
+    if (isRowOccupied_(vals[i], formulas[i])) {
+      lastOccupied = i;
+    }
+  }
+  return {
+    empty: lastOccupied === -1,
+    lastOccupiedOffset: lastOccupied,
+  };
+}
+
+function findSafeAppendStartRow_(sheet, layout, count) {
+  var lastDataRow1 = findLastDataRow_(sheet, layout);
+  var startRow1 = Math.max(layout.dataStartRow1, lastDataRow1 + 1);
+  var safetyLoop = 0;
+  while (safetyLoop < 10) {
+    safetyLoop++;
+    var check = isRowRangeCompletelyEmpty_(sheet, startRow1, Math.max(1, count), layout.lastCol);
+    if (check.empty) {
+      return {
+        lastDataRow1: lastDataRow1,
+        startRow1: startRow1,
+      };
+    }
+    lastDataRow1 = startRow1 + check.lastOccupiedOffset;
+    startRow1 = lastDataRow1 + 1;
+  }
+  throw new Error('Tidak dapat menemukan blok baris kosong yang stabil karena sheet sedang aktif diubah.');
+}
+
+function inspectLastRowSummary_(sheet, layout, row1, tz) {
+  if (row1 < layout.dataStartRow1 || layout.lastCol < 1) {
+    return null;
+  }
+  var colMap = layout.colMap;
+  var rowVals = sheet.getRange(row1, 1, 1, layout.lastCol).getValues()[0];
+  var filledColCount = 0;
+  var c;
+  for (c = 0; c < rowVals.length; c++) {
+    if (rowVals[c] != null && String(rowVals[c]).trim() !== '') {
+      filledColCount++;
+    }
+  }
+  var rec = extractRecordFromSheetRow_(rowVals, row1, colMap, tz);
+  var isPartialRow = filledColCount > 0 && (!rec.berkas || !rec.nama || !rec.posisiAsli || filledColCount <= 3);
+  return {
+    rowExcel: row1,
+    berkas: rec.berkas || '-',
+    nama: rec.nama || '-',
+    posisi: rec.posisiAsli || '-',
+    filledColCount: filledColCount,
+    isPartialRow: isPartialRow,
+  };
+}
+
+function scanExistingKeyMap_(sheet, layout, lastDataRow1, tz) {
+  var existingKeyToRow = {};
+  if (lastDataRow1 < layout.dataStartRow1) {
+    return existingKeyToRow;
+  }
+  var colMap = layout.colMap;
+  var keyCols = [
+    colMap.berkas,
+    colMap.noBerkas,
+    colMap.tahun,
+    colMap.noBerkasUkur,
+    colMap.nonUkur,
+  ].filter(function (c) {
+    return c > 0;
+  });
+  if (keyCols.length === 0) {
+    return existingKeyToRow;
+  }
+
+  var minCol = Math.min.apply(null, keyCols);
+  var maxCol = Math.max.apply(null, keyCols);
+  var numScanRows = lastDataRow1 - layout.dataStartRow1 + 1;
+  var sliceVals = sheet
+    .getRange(layout.dataStartRow1, minCol, numScanRows, maxCol - minCol + 1)
+    .getValues();
+  var offsetColMap = {
+    berkas: colMap.berkas > 0 ? colMap.berkas - minCol + 1 : -1,
+    noBerkas: colMap.noBerkas > 0 ? colMap.noBerkas - minCol + 1 : -1,
+    tahun: colMap.tahun > 0 ? colMap.tahun - minCol + 1 : -1,
+    noBerkasUkur: colMap.noBerkasUkur > 0 ? colMap.noBerkasUkur - minCol + 1 : -1,
+    nonUkur: colMap.nonUkur > 0 ? colMap.nonUkur - minCol + 1 : -1,
+  };
+  var rIdx, info, kIdx, keyStr;
+  for (rIdx = 0; rIdx < sliceVals.length; rIdx++) {
+    info = extractRowKeys_(sliceVals[rIdx], offsetColMap, tz);
+    for (kIdx = 0; kIdx < info.strictKeys.length; kIdx++) {
+      keyStr = info.strictKeys[kIdx];
+      if (!existingKeyToRow[keyStr]) {
+        existingKeyToRow[keyStr] = layout.dataStartRow1 + rIdx;
+      }
+    }
+  }
+  return existingKeyToRow;
+}
+
+function partitionSpkRecordsByExisting_(records, existingKeyToRow, sheetName) {
+  var toInsert = [];
+  var skippedDuplicates = [];
+  var batchSeenKeys = {};
+  var i, rec, keysObj, foundRow, j, k;
+  for (i = 0; i < records.length; i++) {
+    rec = records[i] || {};
+    keysObj = buildRecordKeys_(rec, '');
+    foundRow = -1;
+    for (j = 0; j < keysObj.currKeys.length; j++) {
+      k = keysObj.currKeys[j];
+      if (existingKeyToRow[k]) {
+        foundRow = existingKeyToRow[k];
+        break;
+      }
+      if (batchSeenKeys[k]) {
+        foundRow = -2;
+        break;
+      }
+    }
+
+    if (foundRow !== -1) {
+      skippedDuplicates.push({
+        id: String(rec.id || ''),
+        berkas: String(rec.berkas || (rec.noBerkas && rec.tahun ? rec.noBerkas + '/' + rec.tahun : '')),
+        noBerkas: String(rec.noBerkas || ''),
+        tahun: String(rec.tahun || ''),
+        nama: String(rec.nama || ''),
+        existingRowExcel: foundRow > 0 ? foundRow : null,
+        reason: foundRow > 0
+          ? 'Sudah tercatat pada baris ' + foundRow + ' tab ' + sheetName
+          : 'Duplikat di dalam batch pengiriman',
+      });
+      continue;
+    }
+
+    for (j = 0; j < keysObj.currKeys.length; j++) {
+      batchSeenKeys[keysObj.currKeys[j]] = true;
+    }
+    toInsert.push(rec);
+  }
+  return { toInsert: toInsert, skippedDuplicates: skippedDuplicates };
+}
+
+function copyRowFormatFromSheet_(sheet, layout, targetStartRow1, numRows, sourceRowOverride) {
+  var srcRow1 = typeof sourceRowOverride === 'number' && sourceRowOverride >= layout.dataStartRow1
+    ? sourceRowOverride
+    : findLastDataRow_(sheet, layout);
+  if (numRows < 1 || srcRow1 < layout.dataStartRow1 || layout.lastCol < 1) return;
   sheet
     .getRange(srcRow1, 1, 1, layout.lastCol)
     .copyTo(
@@ -728,8 +931,9 @@ function handleUpsertBerkas_(ss, body, options) {
     };
   }
 
-  var insertRow1 = layout.lastRow + 1;
-  copyRowFormatFromSheet_(sheet, layout, insertRow1, 1);
+  var safeSingle = findSafeAppendStartRow_(sheet, layout, 1);
+  var insertRow1 = safeSingle.startRow1;
+  copyRowFormatFromSheet_(sheet, layout, insertRow1, 1, safeSingle.lastDataRow1);
   var fullPairs = buildFieldPairs_(rec, layout.colMap, null);
   writePairsToSheetRow_(sheet, layout, insertRow1, fullPairs, tz, stats, true);
   return {
@@ -737,6 +941,254 @@ function handleUpsertBerkas_(ss, body, options) {
     action: 'inserted',
     rowExcel: insertRow1,
     skippedFormulas: stats.skippedFormulas,
+  };
+}
+
+function formatExpectedDdMmYyyy_(isoVal) {
+  var m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(isoVal || '').trim());
+  if (!m) return '';
+  return m[3] + '/' + m[2] + '/' + m[1];
+}
+
+function handleCheckSpkTarget_(ss, body) {
+  SpreadsheetApp.flush();
+  var records = Array.isArray(body.records) ? body.records : [];
+  var sheet = resolveTargetSheet_(ss, body.sheetName);
+  var layout = detectOpnameLayout_(sheet);
+  if (!layout) {
+    throw new Error('Header kolom OPNAME belum ditemukan pada sheet "' + sheet.getName() + '".');
+  }
+
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Jakarta';
+  var safePos = findSafeAppendStartRow_(sheet, layout, Math.max(1, records.length));
+  var lastDataRow1 = safePos.lastDataRow1;
+  var existingKeyToRow = scanExistingKeyMap_(sheet, layout, lastDataRow1, tz);
+  var part = partitionSpkRecordsByExisting_(records, existingKeyToRow, sheet.getName());
+  var readyCount = part.toInsert.length;
+  var nextStartRow = safePos.startRow1;
+  var nextEndRow = readyCount > 0 ? nextStartRow + readyCount - 1 : nextStartRow;
+  var lastRowSummary = inspectLastRowSummary_(sheet, layout, lastDataRow1, tz);
+
+  return {
+    ok: true,
+    sheetName: sheet.getName(),
+    lastDataRow: lastDataRow1,
+    nextStartRow: nextStartRow,
+    nextEndRow: nextEndRow,
+    readyCount: readyCount,
+    lastRowSummary: lastRowSummary,
+    skippedDuplicates: part.skippedDuplicates,
+  };
+}
+
+function handleAppendSpkBatch_(ss, body) {
+  var records = Array.isArray(body.records) ? body.records : [];
+  if (records.length === 0) {
+    return { ok: false, message: 'Daftar berkas SPK kosong.' };
+  }
+  if (records.length > 200) {
+    return { ok: false, message: 'Maksimal 200 berkas SPK per pengiriman.' };
+  }
+
+  var sheet = resolveTargetSheet_(ss, body.sheetName);
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Jakarta';
+  var spkFieldsOnly = [
+    'noBerkas',
+    'tahun',
+    'noBerkasUkur',
+    'nama',
+    'desa',
+    'kecamatan',
+    'permohonan',
+    'namaPU',
+    'tglSPKISO',
+    'posisiAsli',
+    'tanggalPosisiISO',
+  ];
+
+  var layout = null;
+  var colMap = null;
+  var toInsert = [];
+  var skippedDuplicates = [];
+  var startRow1 = -1;
+  var endRow1 = -1;
+  var count = 0;
+  var wroteSuccessfully = false;
+  var attempt, safePos, lastDataRow1, existingKeyToRow, part, rowsMatrix, i, j, rec, rowArr, pairs, p, preWriteCheck;
+
+  // Retry hingga 3x bila ada user lain yang baru menekan Enter di baris target tepat sebelum menulis
+  for (attempt = 0; attempt < 3; attempt++) {
+    SpreadsheetApp.flush();
+    layout = detectOpnameLayout_(sheet);
+    if (!layout) {
+      throw new Error('Header kolom OPNAME belum ditemukan pada sheet "' + sheet.getName() + '".');
+    }
+    colMap = layout.colMap;
+
+    // 1. Cari baris kosong lanjutan sejati (memeriksa seluruh kolom 1..lastCol + rumus)
+    safePos = findSafeAppendStartRow_(sheet, layout, records.length);
+    lastDataRow1 = safePos.lastDataRow1;
+
+    // 2. Scan kunci berkas eksisting secara real-time untuk cek duplikasi terbaru
+    existingKeyToRow = scanExistingKeyMap_(sheet, layout, lastDataRow1, tz);
+    part = partitionSpkRecordsByExisting_(records, existingKeyToRow, sheet.getName());
+    toInsert = part.toInsert;
+    skippedDuplicates = part.skippedDuplicates;
+
+    if (toInsert.length === 0) {
+      return {
+        ok: true,
+        action: 'all_duplicates',
+        sheetName: sheet.getName(),
+        insertedCount: 0,
+        insertedRows: [],
+        skippedDuplicates: skippedDuplicates,
+        verifiedRows: [],
+      };
+    }
+
+    // Re-verifikasi rentang kosong untuk jumlah final toInsert
+    safePos = findSafeAppendStartRow_(sheet, layout, toInsert.length);
+    lastDataRow1 = safePos.lastDataRow1;
+    startRow1 = safePos.startRow1;
+    count = toInsert.length;
+    endRow1 = startRow1 + count - 1;
+
+    if (sheet.getMaxRows() < endRow1) {
+      sheet.insertRowsAfter(sheet.getMaxRows(), endRow1 - sheet.getMaxRows());
+    }
+
+    // 3. Salin format saja (tanpa menulis teks) dari lastDataRow1
+    copyRowFormatFromSheet_(sheet, layout, startRow1, count, lastDataRow1);
+
+    // 4. Double-check tepat sebelum setValues(): pastikan tidak ada user lain yang baru mengisi baris target
+    SpreadsheetApp.flush();
+    preWriteCheck = isRowRangeCompletelyEmpty_(sheet, startRow1, count, layout.lastCol);
+    if (!preWriteCheck.empty) {
+      // Ada user lain yang baru mengisi baris tersebut -> ulangi & geser ke baris kosong berikutnya
+      continue;
+    }
+
+    rowsMatrix = [];
+    for (i = 0; i < count; i++) {
+      rec = toInsert[i];
+      rowArr = [];
+      for (j = 0; j < layout.lastCol; j++) {
+        rowArr.push('');
+      }
+      pairs = buildFieldPairs_(rec, colMap, spkFieldsOnly);
+      for (j = 0; j < pairs.length; j++) {
+        p = pairs[j];
+        if (p.col < 1 || p.col > layout.lastCol) continue;
+        rowArr[p.col - 1] = p.isDate
+          ? parseIsoToCellValue_(p.val, tz)
+          : String(p.val == null ? '' : p.val);
+      }
+      rowsMatrix.push(rowArr);
+    }
+
+    sheet.getRange(startRow1, 1, count, layout.lastCol).setValues(rowsMatrix);
+    if (colMap.tglSPK > 0) {
+      sheet.getRange(startRow1, colMap.tglSPK, count, 1).setNumberFormat(OPNAME_DATE_FORMAT);
+    }
+    if (colMap.tanggalPosisi > 0) {
+      sheet.getRange(startRow1, colMap.tanggalPosisi, count, 1).setNumberFormat(OPNAME_DATE_FORMAT);
+    }
+    wroteSuccessfully = true;
+    break;
+  }
+
+  if (!wroteSuccessfully) {
+    return {
+      ok: false,
+      message: 'Baris tujuan sedang aktif diisi oleh pengguna lain di Google Sheets. Tunggu beberapa detik lalu coba kirim ulang agar tidak bentrok.',
+    };
+  }
+
+  // 5. Verifikasi akhir: baca ulang baris yang baru ditambahkan (display values aktual di sheet)
+  SpreadsheetApp.flush();
+  var readBackDisplay = sheet.getRange(startRow1, 1, count, layout.lastCol).getDisplayValues();
+  var insertedRows = [];
+  var verifiedRows = [];
+  var progressCols = [
+    colMap.tglSetorPU,
+    colMap.namaPG,
+    colMap.korsubTematik,
+    colMap.korsubSurvei,
+    colMap.kasi,
+    colMap.keterangan,
+  ].filter(function (c) {
+    return c > 0;
+  });
+
+  function dispCell(rowDisp, col1) {
+    if (col1 < 1 || col1 > rowDisp.length) return '';
+    return String(rowDisp[col1 - 1] == null ? '' : rowDisp[col1 - 1]).trim();
+  }
+
+  for (i = 0; i < count; i++) {
+    rec = toInsert[i];
+    var rowNum = startRow1 + i;
+    var rDisp = readBackDisplay[i] || [];
+    var noDisp = colMap.noBerkas > 0
+      ? dispCell(rDisp, colMap.noBerkas)
+      : dispCell(rDisp, colMap.noBerkasUkur);
+    var thnDisp = dispCell(rDisp, colMap.tahun);
+    var tglSpkDisp = dispCell(rDisp, colMap.tglSPK);
+    var posDisp = dispCell(rDisp, colMap.posisi);
+    var tglPosDisp = dispCell(rDisp, colMap.tanggalPosisi);
+
+    var progresKosong = true;
+    for (j = 0; j < progressCols.length; j++) {
+      if (dispCell(rDisp, progressCols[j]) !== '') {
+        progresKosong = false;
+        break;
+      }
+    }
+
+    var expectedTgl = formatExpectedDdMmYyyy_(rec.tglSPKISO);
+    var tglFormatOk =
+      /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(tglSpkDisp) &&
+      /^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(tglPosDisp) &&
+      (!expectedTgl || (tglSpkDisp === expectedTgl && tglPosDisp === expectedTgl));
+
+    var berkasLabel = noDisp && thnDisp ? noDisp + '/' + thnDisp : String(rec.berkas || '');
+    insertedRows.push({
+      id: String(rec.id || ''),
+      berkas: berkasLabel,
+      noBerkas: String(rec.noBerkas || noDisp),
+      tahun: String(rec.tahun || thnDisp),
+      rowExcel: rowNum,
+    });
+
+    verifiedRows.push({
+      rowExcel: rowNum,
+      noBerkas: noDisp,
+      tahun: thnDisp,
+      berkas: berkasLabel,
+      nama: dispCell(rDisp, colMap.nama),
+      desa: dispCell(rDisp, colMap.desa),
+      kecamatan: dispCell(rDisp, colMap.kecamatan),
+      permohonan: dispCell(rDisp, colMap.permohonan),
+      namaPU: dispCell(rDisp, colMap.namaPU),
+      tglSPKDisplay: tglSpkDisp,
+      posisiDisplay: posDisp,
+      tglPosisiDisplay: tglPosDisp,
+      kolomProgresKosong: progresKosong,
+      tanggalSesuaiFormat: tglFormatOk,
+    });
+  }
+
+  return {
+    ok: true,
+    action: 'batch_inserted',
+    sheetName: sheet.getName(),
+    startRow: startRow1,
+    endRow: endRow1,
+    insertedCount: count,
+    insertedRows: insertedRows,
+    skippedDuplicates: skippedDuplicates,
+    verifiedRows: verifiedRows,
   };
 }
 

@@ -13,7 +13,11 @@ import {
 } from '@/db/schema';
 import { evaluasiBerkasDenganAturan, evaluasiSemuaBerkas, hitungStatistikData } from '@/lib/berkas-engine';
 import {
+  buatRingkasanBerkasAudit,
+  buatSnapshotAuditBerkas,
   dapatDiUndo,
+  formatBerkasLabel,
+  formatWilayahRingkas,
   normalisasiDetailPerubahan,
   RETENSI_RIWAYAT_HARI,
   SUMBER_AUDIT_KELOLA,
@@ -33,6 +37,7 @@ import {
   migrasiGoogleSheetConfig,
   migrasiIzinKeterangan,
   migrasiLaporanSync,
+  migrasiSpkConfig,
   migrasiTampilanKolomUser,
 } from '@/lib/storage';
 import { batasRetensiAuditWib, formatJamWib, tanggalHariIniWibISO } from '@/lib/time-wib';
@@ -153,6 +158,7 @@ function normalizeConfig(rawCfg?: Partial<SimonConfig>): SimonConfig {
   if (laporanSync) {
     config.laporanSyncTerakhir = laporanSync;
   }
+  config.spkConfig = migrasiSpkConfig(rawCfg.spkConfig);
   return config;
 }
 
@@ -1030,6 +1036,147 @@ export async function deleteSingleBerkas(
     daftarBerkas: nextList,
     riwayatUnggahan: nextRiwayat,
   });
+  return 'local-file';
+}
+
+/**
+ * Menambahkan batch berkas SPK baru ke DB secara atomik beserta audit trail `/admin/perubahan`
+ * (bisa di-Undo per berkas dalam 7 hari), pembaruan config/sync_state, dan bump data_revision.
+ */
+export async function insertSpkBatchBerkas(
+  records: BerkasRecord[],
+  options: {
+    actor: string;
+    updateConfig?: SimonConfig;
+    syncRuntimePatch?: SyncRuntimeMetaPatch;
+    auditKeterangan?: string;
+  }
+): Promise<'postgresql' | 'local-file'> {
+  invalidateServerStateCache();
+  if (records.length === 0) {
+    if (options.updateConfig) {
+      await saveConfigOnly(options.updateConfig);
+    }
+    if (options.syncRuntimePatch) {
+      await updateSyncRuntimeMeta(options.syncRuntimePatch, options.updateConfig);
+    }
+    return getDb() ? 'postgresql' : 'local-file';
+  }
+
+  const now = new Date();
+  const tanggalWib = tanggalHariIniWibISO(now);
+  const auditKet = (options.auditKeterangan || 'Input SPK dari Data Ukur').slice(0, 500);
+  const actor = options.actor.slice(0, 120);
+
+  const db = getDb();
+  if (db) {
+    try {
+      await withDbTransaction(async (tx) => {
+        const chunkSize = 100;
+        for (let i = 0; i < records.length; i += chunkSize) {
+          const chunk = records.slice(i, i + chunkSize);
+          await tx
+            .insert(berkas)
+            .values(chunk.map((rec) => ({ ...toDbBerkasRow(rec, actor), version: 1 })));
+
+          await tx.insert(berkasRiwayat).values(
+            chunk.map((rec) => ({
+              berkasId: rec.id.slice(0, 120),
+              diubahOleh: actor,
+              peran: 'ADMIN',
+              posisiLama: null,
+              posisiBaru: rec.posisiAsli ? rec.posisiAsli.slice(0, 120) : null,
+              statusLama: null,
+              statusBaru: rec.statusStandar ? String(rec.statusStandar).slice(0, 64) : null,
+              keterangan: auditKet,
+              tanggalWib,
+              aksi: 'TAMBAH',
+              sumber: SUMBER_AUDIT_KELOLA,
+              berkasLabel: formatBerkasLabel(rec).slice(0, 120),
+              namaPemohon: String(rec.nama || '').slice(0, 200),
+              wilayah: formatWilayahRingkas(rec.desa, rec.kecamatanAsli || rec.kecamatan).slice(
+                0,
+                200
+              ),
+              detailPerubahan: {
+                fields: [],
+                ringkasan: buatRingkasanBerkasAudit(rec),
+                snapshotSebelum: null,
+                snapshotSesudah: buatSnapshotAuditBerkas(rec),
+              },
+              waktu: now,
+            }))
+          );
+        }
+
+        if (options.updateConfig) {
+          await tx
+            .insert(pengaturanAplikasi)
+            .values({
+              key: 'simon_config',
+              value: serializeConfigForStorage(options.updateConfig),
+            })
+            .onConflictDoUpdate({
+              target: pengaturanAplikasi.key,
+              set: {
+                value: serializeConfigForStorage(options.updateConfig),
+                updatedAt: now,
+              },
+            });
+        }
+
+        if (options.syncRuntimePatch) {
+          await upsertSyncRuntimeRow(tx, options.syncRuntimePatch);
+        }
+
+        await bumpDbRevision(tx);
+      });
+      return 'postgresql';
+    } catch (err) {
+      logError('db.insert_spk_batch_failed', err, { count: records.length });
+      throw new DatabaseUnavailableError(
+        'Gagal menyimpan batch berkas SPK ke PostgreSQL secara atomik.',
+        err
+      );
+    }
+  }
+
+  const local = await readLocalStateFile();
+  const withVersions = records.map((r) => ({ ...r, version: 1 }));
+  await writeLocalStateFile({
+    config: options.updateConfig ?? local.config,
+    daftarBerkas: [...withVersions, ...local.daftarBerkas],
+    riwayatUnggahan: local.riwayatUnggahan,
+  });
+
+  const existingAudit = await readLocalAuditEntries();
+  let nextAuditId = existingAudit.reduce((max, item) => Math.max(max, item.id || 0), 0) + 1;
+  const addedAudits: LocalAuditEntry[] = withVersions.map((rec) => ({
+    id: nextAuditId++,
+    berkasId: rec.id,
+    diubahOleh: actor,
+    peran: 'ADMIN',
+    posisiLama: null,
+    posisiBaru: rec.posisiAsli || null,
+    statusLama: null,
+    statusBaru: String(rec.statusStandar || ''),
+    keterangan: auditKet,
+    tanggalWib,
+    aksi: 'TAMBAH',
+    sumber: SUMBER_AUDIT_KELOLA,
+    berkasLabel: formatBerkasLabel(rec),
+    namaPemohon: rec.nama,
+    wilayah: formatWilayahRingkas(rec.desa, rec.kecamatanAsli || rec.kecamatan),
+    detailPerubahan: {
+      fields: [],
+      ringkasan: buatRingkasanBerkasAudit(rec),
+      snapshotSebelum: null,
+      snapshotSesudah: buatSnapshotAuditBerkas(rec),
+    },
+    waktuISO: now.toISOString(),
+  }));
+  await writeLocalAuditEntries([...addedAudits.reverse(), ...existingAudit]);
+
   return 'local-file';
 }
 
